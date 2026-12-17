@@ -1,0 +1,117 @@
+param([string]$Exe)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$work = Join-Path $root 'work'
+Get-Process beam -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force
+Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $work | Out-Null
+
+function Start-Agent($name, $port, $disc) {
+  $home_ = Join-Path $work $name
+  New-Item -ItemType Directory -Force $home_ | Out-Null
+  if (-not (Test-Path (Join-Path $home_ 'config.json'))) {
+    @{ name = $name; download_dir = (Join-Path $home_ 'Downloads') } | ConvertTo-Json | Set-Content -Encoding ascii (Join-Path $home_ 'config.json')
+  }
+  $psi = New-Object System.Diagnostics.ProcessStartInfo $Exe, 'run'
+  $psi.UseShellExecute = $false
+  foreach ($kv in @{ BEAM_HOME = $home_; BEAM_PORT = "$port"; BEAM_DISC_PORT = "$disc"; BEAM_BIND = '127.0.0.1';
+                     BEAM_BEACON_TO = '47901,47911'; BEAM_NO_SWEEP = '1'; BEAM_NO_INTEGRATION = '1' }.GetEnumerator()) {
+    $psi.EnvironmentVariables[$kv.Key] = $kv.Value
+  }
+  [System.Diagnostics.Process]::Start($psi) | Out-Null
+}
+function Api($port, $path, $body) {
+  $h = @{ 'X-Beam-Local' = '1' }
+  if ($null -eq $body) { return Invoke-RestMethod -Uri "http://127.0.0.1:$port$path" -Headers $h }
+  return Invoke-RestMethod -Uri "http://127.0.0.1:$port$path" -Headers $h -Method Post -ContentType 'application/json' -Body ($body | ConvertTo-Json -Depth 5)
+}
+function WaitFor($what, [scriptblock]$cond, $secs = 20) {
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  while ($sw.Elapsed.TotalSeconds -lt $secs) { if (& $cond) { Write-Host ("OK   {0} ({1:N1}s)" -f $what, $sw.Elapsed.TotalSeconds); return } ; Start-Sleep -Milliseconds 200 }
+  throw "TIMEOUT: $what"
+}
+
+Start-Agent 'Alpha' 47900 47901
+Start-Agent 'Bravo' 47910 47911
+WaitFor 'both agents up' { try { (Api 47900 '/api/local/ping') -and (Api 47910 '/api/local/ping') } catch { $false } }
+
+WaitFor 'unpaired device visible via beacons' { (Api 47900 '/api/local/state').peers | Where-Object { $_.name -eq 'Bravo' -and -not $_.paired } }
+$code = (Api 47900 '/api/local/state').me.code
+Api 47910 '/api/local/join' @{ code = $code } | Out-Null
+WaitFor 'paired on both sides after Join' {
+  ((Api 47900 '/api/local/state').peers | Where-Object { $_.name -eq 'Bravo' -and $_.paired -and $_.online }) -and
+  ((Api 47910 '/api/local/state').peers | Where-Object { $_.name -eq 'Alpha' -and $_.paired -and $_.online })
+}
+
+# ---- folder send (native path, as used by right-click > Send to) ----
+$src = Join-Path $work 'src\Project X'
+New-Item -ItemType Directory -Force "$src\sub\deeper", "$src\empty dir" | Out-Null
+$rng = [Random]::new(7)
+foreach ($i in 1..40) { $b = New-Object byte[] ($rng.Next(0, 300000)); $rng.NextBytes($b); [IO.File]::WriteAllBytes("$src\sub\file$i.bin", $b) }
+[IO.File]::WriteAllBytes("$src\sub\deeper\zero.txt", @())
+Set-Content "$src\readme (copy).txt" 'hello from Alpha'
+$big = Join-Path $work 'src\big.bin'
+$fs = [IO.File]::Create($big); $buf = New-Object byte[] (8MB); $rng.NextBytes($buf); foreach ($i in 1..128) { $fs.Write($buf, 0, $buf.Length) }; $fs.Close()  # 1 GiB
+
+$bravoDl = Join-Path $work 'Bravo\Downloads'
+function Last($port) { @((Api $port '/api/local/state').transfers)[0] }
+
+$r = Api 47900 '/api/local/send' @{ peer = 'Bravo'; paths = @($src) }
+WaitFor 'folder transfer done' { (Last 47910).status -eq 'done' }
+$srcFiles = Get-ChildItem -Recurse -File $src
+$bad = 0
+foreach ($f in $srcFiles) {
+  $rel = $f.FullName.Substring((Split-Path $src).Length + 1)
+  $dst = Join-Path $bravoDl $rel
+  if (-not (Test-Path -LiteralPath $dst) -or (Get-FileHash -LiteralPath $f.FullName).Hash -ne (Get-FileHash -LiteralPath $dst).Hash) { $bad++; Write-Host "MISMATCH $rel" }
+}
+if ($bad) { throw "$bad files differ" }
+if (-not (Test-Path "$bravoDl\Project X\empty dir")) { throw 'empty dir missing' }
+Write-Host "OK   all $($srcFiles.Count) files identical (SHA-256), empty folder kept"
+
+# ---- same folder again -> must not overwrite ----
+Api 47900 '/api/local/send' @{ peer = 'Bravo'; paths = @($src) } | Out-Null
+WaitFor 'second copy lands as "Project X (1)"' { Test-Path "$bravoDl\Project X (1)\sub\file40.bin" }
+
+# ---- browser relay path (what drag & drop in the window uses) ----
+$relay = Api 47910 '/api/local/relay/start' @{ peer = 'Alpha'; title = 'drop.txt'; entries = @(@{ path = 'drop.txt'; size = 11 }) }
+Invoke-RestMethod -Uri "http://127.0.0.1:47910/api/local/relay/file/$($relay.id)/0" -Method Put -Headers @{ 'X-Beam-Local' = '1' } -Body ([Text.Encoding]::ASCII.GetBytes('dropped it!')) | Out-Null
+Api 47910 "/api/local/relay/finish/$($relay.id)" @{} | Out-Null
+if ((Get-Content (Join-Path $work 'Alpha\Downloads\drop.txt')) -ne 'dropped it!') { throw 'relay content wrong' }
+Write-Host 'OK   window (relay) send Bravo -> Alpha'
+
+# ---- security: wrong key must be refused, other sites can't use local API ----
+$code2 = 'AAAA-BBBB-CCCC-DDDD'
+try { Invoke-RestMethod -Uri 'http://127.0.0.1:47900/api/local/state' | Out-Null; throw 'local API answered without header' } catch { if ($_.Exception.Response.StatusCode.value__ -ne 403) { throw } }
+try { Invoke-RestMethod -Uri 'http://127.0.0.1:47900/api/peer/start' -Method Post -Body '{}' -Headers @{ 'X-Beam-Id' = 'evil'; 'X-Beam-Sig' = 'x'; 'X-Beam-Ts' = '1' } | Out-Null; throw 'unsigned peer request accepted' } catch { if ($_.Exception.Response.StatusCode.value__ -ne 403) { throw } }
+Write-Host 'OK   unauthenticated requests refused (403)'
+
+# ---- speed: 1 GiB file ----
+$sw = [Diagnostics.Stopwatch]::StartNew()
+Api 47900 '/api/local/send' @{ peer = 'Bravo'; paths = @($big) } | Out-Null
+WaitFor '1 GiB transfer done' { (Last 47910).title -eq 'big.bin' -and (Last 47910).status -eq 'done' } 120
+$t = Last 47900
+Write-Host ("SPEED 1 GiB in {0:N2}s = {1:N0} MB/s (loopback; real limit is your network)" -f $t.elapsed, (1024 / $t.elapsed))
+if ((Get-FileHash $big).Hash -ne (Get-FileHash "$bravoDl\big.bin").Hash) { throw 'big file differs' }
+Write-Host 'OK   1 GiB file identical'
+
+# ---- cancel mid-transfer: no partial files left ----
+Api 47900 '/api/local/send' @{ peer = 'Bravo'; paths = @($big) } | Out-Null
+Start-Sleep -Milliseconds 150
+$id = (Last 47900).id
+Api 47900 "/api/local/cancel/$id" @{} | Out-Null
+WaitFor 'receiver sees cancel' { (Last 47910).status -eq 'canceled' }
+Start-Sleep -Milliseconds 500
+if (Get-ChildItem $bravoDl -Filter '*.beampart' -Recurse) { throw 'partial file left behind' }
+Write-Host 'OK   cancel cleans up partial files'
+
+# ---- restart: pairing remembered, devices reconnect ----
+Api 47910 '/api/local/quit' @{} | Out-Null
+Start-Sleep 1
+WaitFor 'Alpha marks Bravo offline' { -not ((Api 47900 '/api/local/state').peers | Where-Object { $_.name -eq 'Bravo' }).online } 20
+Start-Agent 'Bravo' 47910 47911
+WaitFor 'Bravo back online & still paired after restart' { (Api 47900 '/api/local/state').peers | Where-Object { $_.name -eq 'Bravo' -and $_.paired -and $_.online } }
+
+Api 47900 '/api/local/quit' @{} | Out-Null
+Api 47910 '/api/local/quit' @{} | Out-Null
+Write-Host 'ALL TESTS PASSED'

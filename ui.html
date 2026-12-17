@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Beam</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%235b6cff'/%3E%3Cpath d='M18 5L8 18h7l-1 9 10-13h-7z' fill='white'/%3E%3C/svg%3E">
+<style>
+:root{--bg:#0d0f14;--card:#151922;--card2:#1c2130;--line:#262c3a;--text:#e9ecf3;--muted:#8d96a8;--accent:#5b6cff;--accent2:#8a5bff;--ok:#2fd18b;--bad:#ff5d6c;--shadow:0 8px 24px rgba(0,0,0,.25)}
+@media (prefers-color-scheme: light){:root{--bg:#f4f5f8;--card:#fff;--card2:#f2f4f8;--line:#e3e6ee;--text:#121521;--muted:#667085;--shadow:0 1px 2px rgba(16,24,40,.05),0 6px 18px rgba(16,24,40,.06)}}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI Variable","Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+body{min-height:100vh}
+.wrap{max-width:940px;margin:0 auto;padding:28px 24px 80px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:8px}
+.logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:grid;place-items:center;flex:none}
+.brand{font-weight:700;font-size:18px;letter-spacing:-.01em}
+.me{color:var(--muted);font-size:12.5px}
+.spacer{flex:1}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--text);padding:7px 12px;border-radius:9px;cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.ghost{background:none;border-color:transparent;color:var(--muted);padding:4px 8px}
+button.ghost:hover{color:var(--text)}
+h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:600;margin:30px 0 12px;display:flex;align-items:center;gap:8px}
+h2 .spacer{flex:1}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:14px}
+.dev{position:relative;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:var(--shadow);cursor:pointer;transition:border-color .15s}
+.dev:hover{border-color:color-mix(in srgb,var(--accent) 55%,var(--line))}
+.dev .row{display:flex;align-items:center;gap:14px;min-width:0}
+.ico{width:46px;height:46px;border-radius:13px;background:var(--card2);display:grid;place-items:center;color:var(--muted);flex:none}
+.dev.online .ico{color:var(--accent)}
+.dev .txt{min-width:0}
+.name{font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{color:var(--muted);font-size:12.5px;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.dot{width:7px;height:7px;border-radius:50%;background:#6b7280;flex:none}
+.dev.online .dot{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 22%,transparent)}
+.acts{display:flex;gap:8px;margin-top:14px}
+.acts button{flex:1}
+.dev:not(.online) .acts{opacity:.45;pointer-events:none}
+.rm{position:absolute;top:8px;right:8px;display:none}
+.dev:not(.online) .rm{display:block}
+.drop{position:absolute;inset:-1px;border-radius:16px;border:2px dashed var(--accent);background:color-mix(in srgb,var(--accent) 16%,var(--card));display:none;place-items:center;font-weight:600;color:var(--accent);pointer-events:none;font-size:15px}
+body.dragging .dev.online .drop{display:grid;opacity:.6}
+body.dragging .dev.online.hover .drop{opacity:1}
+.empty{border:1px dashed var(--line);border-radius:16px;padding:20px 22px;color:var(--muted)}
+.empty b{color:var(--text)}
+.nearby{margin-top:12px;display:flex;flex-direction:column;gap:8px}
+.nb{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:13px;color:var(--muted)}
+.nb b{color:var(--text)}
+.list{display:flex;flex-direction:column;gap:10px}
+.tr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:13px 16px}
+.tr .top{display:flex;align-items:center;gap:10px;min-width:0}
+.arrow{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;background:var(--card2);font-size:14px;flex:none;color:var(--accent)}
+.tr .title{font-weight:600;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tr .title span{color:var(--muted);font-weight:400}
+.tr .tb{padding:4px 10px;font-size:12.5px;display:none}
+.tr.active .cancel,.tr.done.in .show{display:inline-block}
+.bar{height:6px;border-radius:6px;background:var(--card2);margin:10px 0 6px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .35s}
+.tr.done .bar i{background:var(--ok)}
+.tr.failed .bar i,.tr.canceled .bar i{background:var(--bad)}
+.tr .info{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.tr.failed .info{color:var(--bad)}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;box-shadow:var(--shadow)}
+.field{margin-bottom:18px}
+.field:last-child{margin-bottom:0}
+label{display:block;font-size:12.5px;color:var(--muted);margin-bottom:6px}
+input[type=text]{font:inherit;background:var(--card2);border:1px solid var(--line);color:var(--text);padding:8px 11px;border-radius:9px;width:100%}
+input[type=text]:focus{outline:none;border-color:var(--accent)}
+.inline{display:flex;gap:8px}
+.cmd{margin-top:10px}
+.cmd .lbl{font-size:12.5px;color:var(--muted);margin-bottom:4px}
+.code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:8px 8px 8px 12px;display:flex;gap:10px;align-items:center}
+.code span{flex:1;overflow-x:auto;white-space:nowrap;color:var(--text)}
+.pair{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:20px;letter-spacing:.06em;font-weight:600}
+.hint{font-size:12.5px;color:var(--muted);margin-top:6px}
+.overlay{position:fixed;left:0;right:0;bottom:26px;display:none;justify-content:center;pointer-events:none}
+body.dragging .overlay{display:flex}
+.overlay div{background:var(--accent);color:#fff;padding:10px 18px;border-radius:12px;font-weight:600;box-shadow:0 10px 30px rgba(0,0,0,.3)}
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(10px);background:#111827;color:#fff;padding:10px 16px;border-radius:10px;opacity:0;transition:.2s;pointer-events:none;max-width:90vw;z-index:9}
+.toast.show{opacity:1;transform:translateX(-50%)}
+.banner{background:var(--bad);color:#fff;padding:10px 14px;border-radius:10px;margin-bottom:16px;display:none}
+.offline .banner{display:block}
+a{color:var(--accent);cursor:pointer}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="banner">Beam isn't running on this computer. Start it from the Start menu or Applications; this page reconnects by itself.</div>
+  <header>
+    <div class="logo"><svg width="20" height="20" viewBox="0 0 32 32"><path d="M18 3L6 19h9l-2 10 13-17h-9z" fill="#fff"/></svg></div>
+    <div><div class="brand">Beam</div><div class="me" id="me">connecting…</div></div>
+    <div class="spacer"></div>
+    <button id="btnRecv">Received files</button>
+    <button id="btnSettings">Settings</button>
+  </header>
+
+  <h2>Your computers</h2>
+  <div class="grid" id="devices"></div>
+  <div class="empty" id="empty" hidden>
+    <b>No other computers yet.</b> Run this on your other computer (same network). It installs Beam there and pairs it with this one automatically.
+    <div class="invite"></div>
+  </div>
+  <div class="nearby" id="nearby"></div>
+
+  <h2>Transfers <span class="spacer"></span><button class="ghost" id="btnClear">Clear finished</button></h2>
+  <div class="list" id="transfers"></div>
+  <div class="empty" id="noTransfers">Drag files or folders onto a computer above. When only one other computer is online you can drop them anywhere in this window.</div>
+
+  <section id="settings" hidden>
+    <h2>Settings</h2>
+    <div class="panel">
+      <div class="field"><label>This computer's name</label><input type="text" id="setName"></div>
+      <div class="field"><label>Save received files to</label><input type="text" id="setDir"></div>
+      <div class="field"><label>Add another computer</label><button id="btnInvite">Show install command</button><div class="invite" id="invite2"></div></div>
+      <div class="field"><label>Pairing code of this computer</label><div class="pair" id="code"></div><div class="hint">A computer that enters this code (Settings → Join) becomes part of your group.</div></div>
+      <div class="field"><label>Join another computer's group</label><div class="inline"><input type="text" id="joinCode" placeholder="XXXX-XXXX-XXXX-XXXX"><button id="btnJoin">Join</button></div></div>
+      <div class="field"><label>Connect by IP address (only if a computer isn't found automatically)</label><div class="inline"><input type="text" id="addIp" placeholder="192.168.1.20"><button id="btnAdd">Connect</button></div></div>
+      <div class="hint" id="ver"></div>
+    </div>
+  </section>
+</div>
+<div class="overlay"><div id="overlayText">Drop onto a computer</div></div>
+<div class="toast" id="toast"></div>
+<input type="file" id="pickFiles" multiple hidden>
+<input type="file" id="pickFolder" webkitdirectory hidden>
+
+<script>
+const $ = s => document.querySelector(s);
+const H = {'X-Beam-Local': '1'};
+const JUNK = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini', '.localized']);
+const ICON_MAC = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="11" rx="1.6"/><path d="M2 19h20"/></svg>';
+const ICON_PC = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="1.6"/><path d="M9 20h6M12 16v4"/></svg>';
+let S = null, settingsFilled = false, pickPeer = null;
+const mem = {};
+
+async function api(path, body) {
+  const opt = {method: body === undefined ? 'GET' : 'POST', headers: {...H}};
+  if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+  const r = await fetch(path, opt);
+  const t = await r.text();
+  if (!r.ok) throw new Error(t.trim() || r.statusText);
+  return t ? JSON.parse(t) : null;
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function fmtB(n) { if (n < 1024) return n + ' B'; const u = ['KB','MB','GB','TB']; let i = -1; do { n /= 1024; i++ } while (n >= 1024 && i < 3); return n.toFixed(n < 10 ? 1 : 0) + ' ' + u[i]; }
+function fmtT(s) { s = Math.max(0, Math.round(s)); if (s < 60) return s + 's'; if (s < 3600) return Math.floor(s/60) + 'm ' + (s%60) + 's'; return Math.floor(s/3600) + 'h ' + Math.floor(s%3600/60) + 'm'; }
+function ago(ts) { if (!ts) return 'never'; const s = Date.now()/1000 - ts; if (s < 90) return 'just now'; if (s < 3600) return Math.round(s/60) + ' min ago'; if (s < 86400) return Math.round(s/3600) + ' h ago'; return new Date(ts*1000).toLocaleDateString(); }
+let toastT;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 4200); }
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+async function poll() {
+  try { S = await api('/api/local/state'); document.body.classList.remove('offline'); render(); }
+  catch (e) { document.body.classList.add('offline'); }
+  setTimeout(poll, 700);
+}
+
+function paired() { return S ? S.peers.filter(p => p.paired) : []; }
+function onlinePeers() { return paired().filter(p => p.online); }
+
+function render() {
+  $('#me').textContent = `${S.me.name} · ${S.me.ips[0] || 'no network'}`;
+  renderDevices(); renderNearby(); renderTransfers();
+  if (!settingsFilled) {
+    settingsFilled = true;
+    $('#setName').value = S.me.name; $('#setDir').value = S.me.download_dir;
+    $('#ver').textContent = `Beam ${S.me.version}`;
+  }
+  $('#code').textContent = S.me.code;
+  const on = onlinePeers();
+  $('#overlayText').textContent = on.length === 1 ? `Drop anywhere to send to ${on[0].name}` : on.length ? 'Drop onto a computer' : 'No other computer is online';
+}
+
+function renderDevices() {
+  const box = $('#devices'), list = paired();
+  const empty = $('#empty');
+  if (!list.length && empty.hidden) { empty.hidden = false; loadInvite(empty.querySelector('.invite')); }
+  if (list.length) empty.hidden = true;
+  const ids = new Set(list.map(p => p.id));
+  for (const el of [...box.children]) if (!ids.has(el.dataset.id)) el.remove();
+  let prev = null;
+  for (const p of list) {
+    let el = box.querySelector(`[data-id="${p.id}"]`);
+    if (!el) {
+      el = document.createElement('div'); el.className = 'dev'; el.dataset.id = p.id;
+      el.innerHTML = `<button class="ghost rm" title="Remove from list">✕</button><div class="row"><div class="ico"></div><div class="txt"><div class="name"></div><div class="sub"><span class="dot"></span><span class="st"></span></div></div></div>
+        <div class="acts"><button class="primary bf">Send files</button><button class="bd">Send folder</button></div><div class="drop">Drop to send</div>`;
+      el.querySelector('.bf').onclick = e => { e.stopPropagation(); pick(p.id, false); };
+      el.querySelector('.bd').onclick = e => { e.stopPropagation(); pick(p.id, true); };
+      el.querySelector('.rm').onclick = async e => { e.stopPropagation(); await api('/api/local/remove', {id: p.id}).catch(x => toast(x.message)); };
+      el.onclick = () => { if (el.classList.contains('online')) pick(p.id, false); };
+    }
+    if ((prev ? prev.nextSibling : box.firstChild) !== el) box.insertBefore(el, prev ? prev.nextSibling : box.firstChild);
+    prev = el;
+    el.classList.toggle('online', p.online);
+    const ico = p.os === 'darwin' ? ICON_MAC : ICON_PC;
+    if (el.dataset.os !== p.os) { el.querySelector('.ico').innerHTML = ico; el.dataset.os = p.os; }
+    el.querySelector('.name').textContent = p.name;
+    el.querySelector('.st').textContent = p.online ? `Online · ${p.addr}` : `Offline · seen ${ago(p.last_seen)}`;
+  }
+}
+
+function renderNearby() {
+  const un = S.peers.filter(p => !p.paired && p.online);
+  const html = un.map(p => `<div class="nb"><b>${esc(p.name)}</b> (${esc(p.addr)}) is running Beam but isn't paired. On that computer open Beam → Settings → Join, and enter <b>${esc(S.me.code)}</b>.</div>`).join('');
+  if ($('#nearby').innerHTML !== html) $('#nearby').innerHTML = html;
+}
+
+function renderTransfers() {
+  const box = $('#transfers'), list = S.transfers;
+  $('#noTransfers').hidden = list.length > 0;
+  const ids = new Set(list.map(t => t.id));
+  for (const el of [...box.children]) if (!ids.has(el.dataset.id)) el.remove();
+  let prev = null; const now = performance.now() / 1000;
+  for (const t of list) {
+    let el = box.querySelector(`[data-id="${t.id}"]`);
+    if (!el) {
+      el = document.createElement('div'); el.dataset.id = t.id;
+      el.innerHTML = `<div class="top"><div class="arrow"></div><div class="title"></div><button class="tb cancel">Cancel</button><button class="tb show">Show</button></div><div class="bar"><i></i></div><div class="info"></div>`;
+      el.querySelector('.cancel').onclick = () => api(`/api/local/cancel/${t.id}`, {}).catch(e => toast(e.message));
+      el.querySelector('.show').onclick = () => api('/api/local/reveal', {id: t.id}).catch(e => toast(e.message));
+    }
+    if ((prev ? prev.nextSibling : box.firstChild) !== el) box.insertBefore(el, prev ? prev.nextSibling : box.firstChild);
+    prev = el;
+    const active = t.status === 'sending' || t.status === 'receiving';
+    el.className = `tr ${t.dir} ${active ? 'active' : t.status}`;
+    el.querySelector('.arrow').textContent = t.dir === 'out' ? '↑' : '↓';
+    el.querySelector('.title').innerHTML = `${esc(t.title)} <span>${t.dir === 'out' ? 'to' : 'from'} ${esc(t.peer_name || 'unknown')}</span>`;
+    const pct = t.total ? t.done / t.total * 100 : (t.status === 'done' ? 100 : 0);
+    el.querySelector('.bar i').style.width = (t.status === 'done' ? 100 : pct) + '%';
+    let info;
+    if (active) {
+      const m = mem[t.id] || (mem[t.id] = {done: t.done, t: now, speed: 0});
+      const dt = now - m.t;
+      if (dt >= 0.5) { const inst = Math.max(0, (t.done - m.done) / dt); m.speed = m.speed ? m.speed * 0.55 + inst * 0.45 : inst; m.done = t.done; m.t = now; }
+      const eta = m.speed > 0 ? ` · ${fmtT((t.total - t.done) / m.speed)} left` : '';
+      info = `${fmtB(t.done)} of ${fmtB(t.total)} · ${fmtB(m.speed)}/s${eta}`;
+    } else if (t.status === 'done') {
+      info = `${fmtB(t.total)} · ${t.files} file${t.files === 1 ? '' : 's'} · ${fmtT(t.elapsed)} · avg ${fmtB(t.elapsed > 0 ? t.total / t.elapsed : t.total)}/s`;
+    } else {
+      info = t.status === 'canceled' ? 'Canceled' : 'Failed: ' + (t.error || 'unknown error');
+    }
+    el.querySelector('.info').textContent = info;
+  }
+}
+
+// ---------- invites ----------
+async function loadInvite(box) {
+  box.innerHTML = '<div class="hint">Creating install command…</div>';
+  try {
+    const r = await api('/api/local/invite', {});
+    const show = i => {
+      const o = r.options[i];
+      if (!o) { box.innerHTML = '<div class="hint">This computer has no network connection.</div>'; return; }
+      const others = r.options.map((x, j) => j === i ? `<b>${x.ip}</b>` : `<a data-i="${j}">${x.ip}</a>`).join(' · ');
+      box.innerHTML = `<div class="cmd"><div class="lbl">On a Mac: open Terminal and paste</div><div class="code"><span>${esc(o.mac)}</span><button>Copy</button></div></div>
+        <div class="cmd"><div class="lbl">On Windows: open PowerShell and paste</div><div class="code"><span>${esc(o.win)}</span><button>Copy</button></div></div>
+        <div class="hint">Valid for ${r.minutes} minutes.${r.options.length > 1 ? ' If it can\'t connect, try another address of this computer: ' + others : ''}</div>`;
+      box.querySelectorAll('.code').forEach(c => c.querySelector('button').onclick = () => navigator.clipboard.writeText(c.querySelector('span').textContent).then(() => toast('Copied')));
+      box.querySelectorAll('a[data-i]').forEach(a => a.onclick = () => show(+a.dataset.i));
+    };
+    show(0);
+  } catch (e) { box.innerHTML = `<div class="hint">${esc(e.message)}</div>`; }
+}
+
+// ---------- sending ----------
+function pick(peer, folder) {
+  pickPeer = peer;
+  const inp = folder ? $('#pickFolder') : $('#pickFiles');
+  inp.value = ''; inp.click();
+}
+$('#pickFiles').onchange = e => { const f = [...e.target.files]; if (f.length) send(pickPeer, f.map(x => ({path: x.name, file: x}))); };
+$('#pickFolder').onchange = e => { const f = [...e.target.files]; if (f.length) send(pickPeer, f.map(x => ({path: x.webkitRelativePath || x.name, file: x}))); };
+
+async function walk(entry, prefix, out) {
+  const path = prefix + entry.name;
+  if (entry.isFile) {
+    const f = await new Promise((res, rej) => entry.file(res, rej));
+    out.push({path, file: f});
+  } else if (entry.isDirectory) {
+    out.push({path, dir: true});
+    const rd = entry.createReader();
+    for (;;) {
+      const batch = await new Promise((res, rej) => rd.readEntries(res, rej));
+      if (!batch.length) break;
+      for (const c of batch) await walk(c, path + '/', out);
+    }
+  }
+}
+
+async function send(peer, items) {
+  items = items.filter(it => !JUNK.has(it.path.split('/').pop()));
+  const files = items.filter(i => !i.dir);
+  if (!items.length) return;
+  const tops = [...new Set(items.map(i => i.path.split('/')[0]))];
+  const title = tops.length === 1 ? tops[0] : `${tops.length} items`;
+  const entries = items.map(i => i.dir ? {path: i.path, size: 0, dir: true} : {path: i.path, size: i.file.size, mtime: Math.floor((i.file.lastModified || 0) / 1000)});
+  let id;
+  try { ({id} = await api('/api/local/relay/start', {peer, title, entries})); }
+  catch (e) { toast('Could not send: ' + e.message); return; }
+  const queue = items.map((it, idx) => ({it, idx})).filter(x => !x.it.dir);
+  let failed = null;
+  const worker = async () => {
+    while (queue.length && !failed) {
+      const {it, idx} = queue.shift();
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const r = await fetch(`/api/local/relay/file/${id}/${idx}`, {method: 'PUT', headers: H, body: it.file});
+          if (!r.ok) { const m = (await r.text()).trim() || r.statusText; const err = new Error(m); err.fatal = r.status === 409 || r.status === 400; throw err; }
+          break;
+        } catch (e) {
+          if (failed) return;
+          if (e.fatal || attempt >= 2) { failed = e; return; }
+          await sleep(800 * (attempt + 1));
+        }
+      }
+    }
+  };
+  await Promise.all(Array.from({length: Math.min(4, files.length)}, worker));
+  if (failed) {
+    await api(`/api/local/cancel/${id}`, {}).catch(() => {});
+    if (!/cancel/i.test(failed.message)) toast('Sending failed: ' + failed.message);
+    return;
+  }
+  try { await api(`/api/local/relay/finish/${id}`, {}); }
+  catch (e) { toast('Sending failed: ' + e.message); }
+}
+
+// ---------- drag & drop ----------
+let depth = 0;
+const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+function setHover(card) { document.querySelectorAll('.dev.hover').forEach(c => c !== card && c.classList.remove('hover')); if (card) card.classList.add('hover'); }
+window.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); depth++; document.body.classList.add('dragging'); });
+window.addEventListener('dragleave', e => { if (!hasFiles(e)) return; if (--depth <= 0) { depth = 0; document.body.classList.remove('dragging'); setHover(null); } });
+window.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; const c = e.target.closest && e.target.closest('.dev.online'); setHover(c); });
+window.addEventListener('drop', e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault(); depth = 0; document.body.classList.remove('dragging'); setHover(null);
+  const card = e.target.closest && e.target.closest('.dev.online');
+  let peer = card ? card.dataset.id : null;
+  if (!peer) {
+    const on = onlinePeers();
+    if (on.length !== 1) { toast(on.length ? 'Drop onto the computer you want to send to.' : 'None of your other computers is online.'); return; }
+    peer = on[0].id;
+  }
+  // Entries must be grabbed synchronously, before any await.
+  const entries = [...e.dataTransfer.items].filter(i => i.kind === 'file').map(i => i.webkitGetAsEntry ? i.webkitGetAsEntry() : null);
+  const files = [...e.dataTransfer.files];
+  (async () => {
+    let items = [];
+    if (entries.length && entries.every(Boolean)) { for (const en of entries) await walk(en, '', items); }
+    else items = files.map(f => ({path: f.name, file: f}));
+    send(peer, items);
+  })().catch(err => toast('Could not read the dropped files: ' + err.message));
+});
+
+// ---------- settings ----------
+$('#btnSettings').onclick = () => { const s = $('#settings'); s.hidden = !s.hidden; if (!s.hidden) s.scrollIntoView({behavior: 'smooth'}); };
+$('#btnRecv').onclick = () => api('/api/local/open-downloads', {}).catch(e => toast(e.message));
+$('#btnClear').onclick = () => api('/api/local/clear', {}).catch(e => toast(e.message));
+$('#btnInvite').onclick = () => loadInvite($('#invite2'));
+$('#setName').onchange = e => api('/api/local/settings', {name: e.target.value}).then(() => toast('Name saved')).catch(x => toast(x.message));
+$('#setDir').onchange = e => api('/api/local/settings', {download_dir: e.target.value}).then(() => toast('Folder saved')).catch(x => toast(x.message));
+$('#btnJoin').onclick = () => api('/api/local/join', {code: $('#joinCode').value}).then(() => { $('#joinCode').value = ''; toast('Joined. Your computers will show up in a few seconds.'); }).catch(x => toast(x.message));
+$('#btnAdd').onclick = () => api('/api/local/add', {addr: $('#addIp').value}).then(r => toast(r.paired ? `Connected to ${r.name}` : `Found ${r.name}, but it isn't paired: enter this computer's code on it (Settings → Join).`)).catch(x => toast(x.message));
+
+poll();
+</script>
+</body>
+</html>

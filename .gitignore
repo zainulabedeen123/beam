@@ -1,0 +1,5 @@
+# build output (published as GitHub release assets instead)
+dist/
+# end-to-end test scratch data
+test/work/
+*.beampart
