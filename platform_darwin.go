@@ -93,7 +93,7 @@ const agentPlist = `<?xml version="1.0" encoding="UTF-8"?>
 </dict></plist>
 `
 
-func platformInstall() (string, error) {
+func platformInstall(quiet bool) (string, error) {
 	exe, err := installFiles()
 	if err != nil {
 		return "", err
@@ -122,7 +122,9 @@ func platformInstall() (string, error) {
 	if !waitRunning(10 * time.Second) {
 		return "", fmt.Errorf("Beam was installed but did not start; see %s", filepath.Join(homeDir(), "beam.log"))
 	}
-	openURL(uiURL())
+	if !quiet {
+		openURL(uiURL())
+	}
 	return "Beam now runs in the background and starts at login.\n" +
 		"If macOS asks whether Beam may find devices on your local network, click Allow.\n" +
 		"Open the Beam window any time from ~/Applications/Beam.app.", nil

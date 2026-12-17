@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const version = "1.0.0"
+const version = "1.0.1"
 const defaultPort = 47800
 
 func envInt(name string, def int) int {
@@ -61,7 +61,7 @@ func main() {
 	case "install":
 		err = cmdInstall(args[1:])
 	case "uninstall":
-		err = doUninstall()
+		err = doUninstall(hasFlag(args[1:], "--quiet"))
 	case "status":
 		err = cmdStatus()
 	case "version", "--version":
@@ -87,7 +87,7 @@ func usage() {
 	fmt.Print(`Beam ` + version + ` - instant file transfer between your own computers
 
   beam                       first run: install; afterwards: open the Beam window
-  beam install               install and start automatically at login
+  beam install [--quiet]     install and start automatically at login
   beam send [--to DEVICE] FILE...
                              send files/folders (DEVICE = name or id; leave out
                              to use the only other device that is online)
@@ -116,15 +116,29 @@ func cmdDefault() error {
 		return nil
 	}
 	if installSupported() && !isInstalled() {
-		return doInstall("", "")
+		return doInstall("", "", false)
 	}
 	return runAgent(true)
 }
 
+func hasFlag(args []string, flag string) bool {
+	for _, a := range args {
+		if a == flag {
+			return true
+		}
+	}
+	return false
+}
+
+// cmdInstall: beam install [--key CODE] [--seed HOST:PORT] [--quiet]
+// --quiet (used by the Windows installer) skips the final message and the window.
 func cmdInstall(args []string) error {
 	var key, seed string
+	quiet := false
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
+		case "--quiet":
+			quiet = true
 		case "--key":
 			if i+1 < len(args) {
 				key = args[i+1]
@@ -137,7 +151,7 @@ func cmdInstall(args []string) error {
 			}
 		}
 	}
-	return doInstall(key, seed)
+	return doInstall(key, seed, quiet)
 }
 
 func cmdSend(args []string) error {

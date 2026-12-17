@@ -1,7 +1,10 @@
-param([string]$Exe)
+# Usage: .\test\e2e.ps1 -Exe C:\full\path\beam.exe [-Work C:\short\dir]
+# Pass a short -Work path if the repo lives deep in the filesystem: Windows PowerShell 5.1
+# cannot list paths over 260 characters.
+param([string]$Exe, [string]$Work = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
-$work = Join-Path $root 'work'
+$work = if ($Work) { $Work } else { Join-Path $root 'work' }
 Get-Process beam -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe } | Stop-Process -Force
 Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $work | Out-Null

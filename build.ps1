@@ -1,16 +1,20 @@
-# Builds Beam for Windows and both kinds of Mac into .\dist
-# Usage:  .\build.ps1            (uses 'go' from PATH)
-#         .\build.ps1 -Go C:\path\to\go.exe
-param([string]$Go = 'go')
+# Builds Beam into .\dist:
+#   beam.exe, beam-mac-arm64, beam-mac-amd64   (always)
+#   BeamSetup-<version>.exe                     (when Inno Setup 6 is installed)
+# Usage:  .\build.ps1  [-Go C:\path\to\go.exe]  [-Iscc C:\path\to\ISCC.exe]
+param([string]$Go = 'go', [string]$Iscc = '')
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 New-Item -ItemType Directory -Force dist | Out-Null
-$env:CGO_ENABLED = '0'
 
+$version = [regex]::Match((Get-Content -Raw main.go), 'const version = "([^"]+)"').Groups[1].Value
+Write-Host "Beam $version"
+
+$env:CGO_ENABLED = '0'
 $targets = @(
-  @{ os = 'windows'; arch = 'amd64'; out = 'dist/beam.exe';        ld = '-s -w -H windowsgui' },
-  @{ os = 'darwin';  arch = 'arm64'; out = 'dist/beam-mac-arm64';  ld = '-s -w' },
-  @{ os = 'darwin';  arch = 'amd64'; out = 'dist/beam-mac-amd64';  ld = '-s -w' }
+  @{ os = 'windows'; arch = 'amd64'; out = 'dist/beam.exe';       ld = '-s -w -H windowsgui' },
+  @{ os = 'darwin';  arch = 'arm64'; out = 'dist/beam-mac-arm64'; ld = '-s -w' },
+  @{ os = 'darwin';  arch = 'amd64'; out = 'dist/beam-mac-amd64'; ld = '-s -w' }
 )
 foreach ($t in $targets) {
   $env:GOOS = $t.os; $env:GOARCH = $t.arch
@@ -19,3 +23,21 @@ foreach ($t in $targets) {
   Write-Host "built $($t.out)"
 }
 Remove-Item Env:GOOS, Env:GOARCH
+
+if (-not (Test-Path installer/beam.ico)) {
+  & $Go run ./tools/mkicon installer/beam.ico
+  if ($LASTEXITCODE -ne 0) { throw 'icon generation failed' }
+}
+
+if (-not $Iscc) {
+  $Iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+}
+if ($Iscc) {
+  & $Iscc /Q "/DAppVersion=$version" installer/beam.iss
+  if ($LASTEXITCODE -ne 0) { throw 'installer build failed' }
+  Write-Host "built dist/BeamSetup-$version.exe"
+} else {
+  Write-Host 'Inno Setup 6 not found: skipped the installer (winget install JRSoftware.InnoSetup)'
+}

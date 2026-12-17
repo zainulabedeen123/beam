@@ -26,7 +26,7 @@ func showError(msg string)        { fmt.Fprintln(os.Stderr, "beam:", msg) }
 func showInfo(t, m string)        { fmt.Println(t + "\n" + m) }
 func updateSendTo(string, []PeerRec) {}
 func platformPreInstall()         {}
-func platformInstall() (string, error)   { return "", errors.New("not supported") }
+func platformInstall(bool) (string, error) { return "", errors.New("not supported") }
 func platformUninstall() (string, error) { return "", errors.New("not supported") }
 
 func startDetached(exe string) error {

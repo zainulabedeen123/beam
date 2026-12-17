@@ -106,7 +106,7 @@ func installFiles() (string, error) {
 	return dst, nil
 }
 
-func doInstall(key, seed string) error {
+func doInstall(key, seed string, quiet bool) error {
 	if !installSupported() {
 		return errors.New("'install' works on Windows and macOS. On this system run: beam run")
 	}
@@ -136,15 +136,17 @@ func doInstall(key, seed string) error {
 			return err
 		}
 	}
-	msg, err := platformInstall()
+	msg, err := platformInstall(quiet)
 	if err != nil {
 		return err
 	}
-	showInfo("Beam is installed", msg)
+	if !quiet {
+		showInfo("Beam is installed", msg)
+	}
 	return nil
 }
 
-func doUninstall() error {
+func doUninstall(quiet bool) error {
 	if !installSupported() {
 		return errors.New("nothing to uninstall on this system")
 	}
@@ -156,6 +158,8 @@ func doUninstall() error {
 	if err != nil {
 		return err
 	}
-	showInfo("Beam removed", msg)
+	if !quiet {
+		showInfo("Beam removed", msg)
+	}
 	return nil
 }

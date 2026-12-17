@@ -128,7 +128,17 @@ func ensureFirewall(exe string) bool {
 	return firewallOK(exe)
 }
 
-func platformInstall() (string, error) {
+// iconFor returns the icon location for shortcuts: beam.ico next to the exe
+// (shipped by the installer) or the exe itself.
+func iconFor(exe string) string {
+	ico := filepath.Join(filepath.Dir(exe), "beam.ico")
+	if _, err := os.Stat(ico); err == nil {
+		return ico + ",0"
+	}
+	return exe + ",0"
+}
+
+func platformInstall(quiet bool) (string, error) {
 	exe, err := installFiles()
 	if err != nil {
 		return "", err
@@ -137,7 +147,7 @@ func platformInstall() (string, error) {
 	script := `Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Beam' -Value ('"' + ` + psq(exe) + ` + '" run')
 $w = New-Object -ComObject WScript.Shell
 $s = $w.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Beam.lnk'))
-$s.TargetPath = ` + psq(exe) + `; $s.WorkingDirectory = ` + psq(dir) + `; $s.Description = 'Beam - send files between your computers'; $s.Save()`
+$s.TargetPath = ` + psq(exe) + `; $s.Arguments = 'open'; $s.WorkingDirectory = ` + psq(dir) + `; $s.IconLocation = ` + psq(iconFor(exe)) + `; $s.Description = 'Beam - send files between your computers'; $s.Save()`
 	if err := runPS(script); err != nil {
 		return "", fmt.Errorf("could not set up autostart: %v", err)
 	}
@@ -148,7 +158,9 @@ $s.TargetPath = ` + psq(exe) + `; $s.WorkingDirectory = ` + psq(dir) + `; $s.Des
 	if !waitRunning(10 * 1e9) {
 		return "", fmt.Errorf("Beam was installed but did not start; see %s", filepath.Join(homeDir(), "beam.log"))
 	}
-	openURL(uiURL())
+	if !quiet {
+		openURL(uiURL())
+	}
 	msg := "Beam now runs in the background and starts automatically when you log in.\n\n" +
 		"Send files: right-click > Send to > Beam - <computer>, or drag them into the Beam window (Start menu > Beam)."
 	if !fw {
@@ -164,6 +176,9 @@ Get-ChildItem -LiteralPath ([Environment]::GetFolderPath('SendTo')) -Filter 'Bea
 	if err := runPS(script); err != nil {
 		return "", err
 	}
+	fw := exec.Command("netsh", "advfirewall", "firewall", "delete", "rule", "name=Beam") // works only if elevated; harmless otherwise
+	hide(fw)
+	fw.Run()
 	return "Autostart and shortcuts removed. You can delete " + installDir() + " and " + homeDir() + ".", nil
 }
 
@@ -186,7 +201,7 @@ func updateSendTo(exe string, peers []PeerRec) {
 			name = fmt.Sprintf("%s %d", name, n)
 		}
 		fmt.Fprintf(&b, "$s = $w.CreateShortcut((Join-Path $d %s)); $s.TargetPath = %s; $s.Arguments = %s; $s.IconLocation = %s; $s.Description = %s; $s.Save()\n",
-			psq("Beam - "+name+".lnk"), psq(exe), psq("send --to "+p.ID), psq(exe+",0"), psq("Send to "+p.Name+" with Beam"))
+			psq("Beam - "+name+".lnk"), psq(exe), psq("send --to "+p.ID), psq(iconFor(exe)), psq("Send to "+p.Name+" with Beam"))
 	}
 	if err := runPS(b.String()); err != nil {
 		log.Printf("send-to shortcuts: %v", err)

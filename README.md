@@ -7,8 +7,11 @@ for devices" and nothing to accept, so you can send files with one action.
 ## Setup (once per computer, about 1 minute in total)
 
 ### 1. Main Windows PC
-Copy the whole `dist` folder to the PC and **double-click `beam.exe`**.
-- Windows shows one admin (UAC) prompt. Click **Yes**: this adds a firewall rule so your other
+Download **`BeamSetup-<version>.exe`** from the [latest release](https://github.com/zainulabedeen123/beam/releases/latest)
+and run it. No admin rights are needed to install.
+- Windows SmartScreen may say "Windows protected your PC" because the installer isn't code-signed:
+  click **More info → Run anyway**.
+- During setup Windows shows one admin (UAC) prompt. Click **Yes**: this adds a firewall rule so your other
   computers can reach this one. The rule only allows devices on your local network.
 - The Beam window opens in your browser. Beam now starts automatically every time you log in.
 
@@ -68,10 +71,17 @@ public Wi-Fi.
   *Settings → Connect by IP address*.
 - **Found but "not paired"**: on that computer open *Settings → Join* and enter the code from another one.
 - **Logs**: `%APPDATA%\Beam\beam.log` (Windows), `~/Library/Application Support/Beam/beam.log` (Mac).
-- **Uninstall**: `beam uninstall` (Windows: `%LOCALAPPDATA%\Beam\beam.exe uninstall`).
+- **Uninstall**: Windows: *Settings → Apps → Installed apps → Beam → Uninstall* (or
+  `%LOCALAPPDATA%\Beam\beam.exe uninstall`). Mac: `beam uninstall`.
 
 ## Building from source
 Needs Go 1.22+. Run `.\build.ps1` to build `dist\beam.exe`, `dist\beam-mac-arm64` (Apple Silicon)
 and `dist\beam-mac-amd64` (Intel Mac). There are no third-party dependencies.
+If [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed (`winget install JRSoftware.InnoSetup`),
+it also builds the Windows installer `dist\BeamSetup-<version>.exe` from `installer\beam.iss`.
+The icon is drawn by `go run ./tools/mkicon installer/beam.ico`.
+
+Tests: `.\test\e2e.ps1 -Exe <full path to dist\beam.exe>` runs two agents on this PC and checks
+pairing, transfers, cancel and reconnect.
 
 Ports used: TCP 47800 (transfers + window), UDP 47801 (discovery).
