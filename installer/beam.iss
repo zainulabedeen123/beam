@@ -44,6 +44,10 @@ VersionInfoDescription=Beam Setup
 [Messages]
 WelcomeLabel2=This will install [name/ver] on your computer.%n%nBeam runs quietly in the background (look for the lightning bolt next to the clock) and sends files to your other computers in one click.%n%nSetup also allows Beam through Windows Firewall, so your other computers can reach this one.
 
+[Dirs]
+; Beam updates itself (signed updates, see update.go): it may replace its own files here.
+Name: "{app}"; Permissions: users-modify
+
 [Files]
 Source: "..\dist\beam.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "beam.ico"; DestDir: "{app}"; Flags: ignoreversion
@@ -54,6 +58,8 @@ Source: "..\dist\Beam-mac.zip"; DestDir: "{app}"; Flags: ignoreversion skipifsou
 Name: "{autoprograms}\Beam"; Filename: "{app}\beam.exe"; Parameters: "open"; IconFilename: "{app}\beam.ico"; Comment: "Send files between your computers"
 
 [Run]
+; Also when upgrading an existing folder: let Beam replace its own files (automatic updates).
+Filename: "{sys}\icacls.exe"; Parameters: """{app}"" /grant *S-1-5-32-545:(OI)(CI)M /T /Q"; StatusMsg: "Setting up automatic updates..."; Flags: waituntilterminated runhidden
 ; As administrator: firewall rule for beam.exe (local network + Tailscale), blocking rules removed.
 Filename: "{app}\beam.exe"; Parameters: "firewall-setup"; StatusMsg: "Allowing Beam through Windows Firewall..."; Flags: waituntilterminated runhidden
 ; As you: start at login, "Send to" menu, start Beam.
@@ -66,6 +72,8 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/f /im beam.exe"; RunOnceId: "BeamK
 
 [UninstallDelete]
 Type: files; Name: "{app}\*.new"
+Type: files; Name: "{app}\*.old"
+Type: files; Name: "{app}\beam-update.exe"
 
 [Code]
 // /SKIPSETUP copies the files without starting Beam (used for testing the package).

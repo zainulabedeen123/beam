@@ -17,7 +17,9 @@ import (
 	"time"
 )
 
-const version = "1.2.0"
+// version is a var so test builds can pretend to be older or newer (-ldflags -X main.version=...).
+var version = "1.3.0"
+
 const defaultPort = 47800
 
 func envInt(name string, def int) int {
@@ -54,6 +56,7 @@ func main() {
 	case "":
 		err = cmdDefault()
 	case "run":
+		waitForOldProcess() // right after an update: let the old version exit first
 		if supervised() {
 			err = superviseAgent()
 		} else {

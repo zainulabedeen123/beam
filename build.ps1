@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 New-Item -ItemType Directory -Force dist | Out-Null
 
-$version = [regex]::Match((Get-Content -Raw main.go), 'const version = "([^"]+)"').Groups[1].Value
+$version = [regex]::Match((Get-Content -Raw main.go), 'var version = "([^"]+)"').Groups[1].Value
 Write-Host "Beam $version"
 
 $env:CGO_ENABLED = '0'
@@ -42,4 +42,13 @@ if ($Iscc) {
   Write-Host "built dist/BeamSetup-$version.exe"
 } else {
   Write-Host 'Inno Setup 6 not found: skipped the installer (winget install JRSoftware.InnoSetup)'
+}
+
+# Sign the release for automatic updates (beam-update.json + .sig) with the release key.
+$key = if ($env:BEAM_SIGNING_KEY) { $env:BEAM_SIGNING_KEY } else { "$env:USERPROFILE\.beam-release\signing.key" }
+if (Test-Path $key) {
+  & $Go run ./tools/release sign -key $key -version $version -dir dist
+  if ($LASTEXITCODE -ne 0) { throw 'signing failed' }
+} else {
+  Write-Host "No signing key at ${key}: skipped beam-update.json (installed copies won't update to this build)"
 }

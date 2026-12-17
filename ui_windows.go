@@ -41,7 +41,7 @@ var (
 )
 
 // The title bar shows the installed version. findBeamWindow looks for this exact title.
-const windowTitle = "Beam " + version
+var windowTitle = "Beam " + version
 
 func findBeamWindow() uintptr {
 	cls, _ := syscall.UTF16PtrFromString("webview")

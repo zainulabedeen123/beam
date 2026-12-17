@@ -97,7 +97,7 @@ func (t *Transfer) final() bool {
 }
 
 func (t *Transfer) setRemote(tid string) { t.mu.Lock(); t.remoteTID = tid; t.mu.Unlock() }
-func (t *Transfer) remote() string     { t.mu.Lock(); defer t.mu.Unlock(); return t.remoteTID }
+func (t *Transfer) remote() string       { t.mu.Lock(); defer t.mu.Unlock(); return t.remoteTID }
 
 func (t *Transfer) view() TView {
 	t.mu.Lock()

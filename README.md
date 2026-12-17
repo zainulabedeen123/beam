@@ -78,6 +78,18 @@ Through Tailscale expect somewhat less (it encrypts), and much less if Tailscale
   restarts by itself (Windows: a small supervisor; Mac: launchd). Only **Quit Beam** stops it, until the next login.
 - The installed version is shown in the title bar and next to the Beam logo.
 
+## Updates
+From 1.3.0 Beam updates itself on every computer. It looks for a new release shortly after it
+starts, each time you open its window, every few hours, and as soon as one of your other computers
+reports a newer version. It downloads the update, waits until no transfer is running, swaps its files and
+restarts (the window reopens if it was open). You see "Beam updated itself from … to …" in the window.
+Settings → **Updates** has *Check now* and a switch to install updates only when you choose.
+
+Updates are signed: each release has `beam-update.json` (version and SHA-256 of `beam.exe` and
+`Beam-mac.zip`) and `beam-update.json.sig`, an Ed25519 signature made with the release key. Beam installs
+only a newer version whose manifest carries a valid signature and whose download matches the hash.
+Computers on 1.2.0 or older need the 1.3.0 installer once.
+
 ## Security
 Paired computers share a secret group key. Pairing exchanges it with an X25519 key exchange, confirmed
 by the 6-digit code you compare on both screens. Every message is signed with the key (HMAC-SHA256),
@@ -97,7 +109,14 @@ Needs Go 1.22+. `.\build.ps1` builds `dist\beam.exe` and the plain Mac agents an
 The Mac app (`Beam-mac.zip`: Swift menu-bar app `mac/BeamApp.swift` plus the Go agent, universal) is built
 on GitHub's Mac machines by `.github/workflows/mac.yml`; put it in `dist\` before building the installer.
 
+Releases are signed for automatic updates with the key in `%USERPROFILE%\.beam-release\signing.key`
+(or `$env:BEAM_SIGNING_KEY`): `build.ps1` writes `dist\beam-update.json` and `.sig`; upload both with the
+release. Keep that key private and backed up: installed copies accept updates only when signed with it.
+New key: `go run ./tools/release keygen <file>` (then put its public key in `update.go`).
+
 Tests: `.\test\e2e.ps1 -Exe <full path to dist\beam.exe>` runs three agents on this PC and checks
 pairing (decline and accept), transfers, cancel, reconnect and moving an offline computer to a new group.
+`.\test\update-e2e.ps1` checks automatic updates (bad signature and tampered download refused, the
+switch, install and restart); the Mac workflow runs the same check for Beam.app.
 
 Ports: TCP 47800 (transfers + window), UDP 47801 (discovery), UDP 47802 (multicast discovery).

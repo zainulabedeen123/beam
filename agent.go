@@ -56,7 +56,7 @@ type Agent struct {
 	peers     map[string]*Peer
 	transfers []*Transfer
 	texts     []*TextMsg
-	incoming map[string]*Incoming
+	incoming  map[string]*Incoming
 	invites   map[string]time.Time
 	dirty     bool
 	linksKey  string
@@ -76,6 +76,9 @@ type Agent struct {
 	quit     chan struct{}
 	quitOnce sync.Once
 	sweeping atomic.Bool
+
+	up         updater
+	restartExe string // set when an update was installed: start this after stopping
 }
 
 // FWState reports whether the OS firewall lets other computers reach Beam (Windows).
@@ -97,6 +100,8 @@ func newAgent(cfg *Config) *Agent {
 		netKick:  make(chan struct{}, 1),
 		quit:     make(chan struct{}),
 	}
+	a.up.kick = make(chan bool, 1)
+	a.up.st.Status = "idle"
 	for _, r := range cfg.Peers {
 		a.peers[r.ID] = &Peer{ID: r.ID, Name: r.Name, OS: r.OS, Addr: r.Addr, Port: r.Port, Paired: true,
 			Known: append([]string(nil), r.Known...)}
@@ -142,6 +147,7 @@ func runAgent(openWindow bool) error {
 	go a.prober()
 	go a.janitor()
 	go a.tailscaleLoop()
+	go a.updateLoop()
 	a.refreshIntegration()
 	platformStart(a)
 	if openWindow {
@@ -156,6 +162,9 @@ func runAgent(openWindow bool) error {
 		return err
 	}
 	log.Printf("beam stopped")
+	if a.restartExe != "" {
+		restartAfterUpdate(a.restartExe)
+	}
 	return nil
 }
 
@@ -186,6 +195,7 @@ type Ident struct {
 	Port int    `json:"port"`
 	TS   int64  `json:"ts"`
 	Sig  string `json:"sig"`
+	Ver  string `json:"ver,omitempty"` // Beam version (a hint to look for updates; not signed)
 }
 
 func sign(key string, parts ...string) string {
@@ -208,6 +218,7 @@ func (a *Agent) makeIdent(kind string) Ident {
 	id, name, key := a.me()
 	in := Ident{App: "beam", ID: id, Name: name, OS: runtime.GOOS, Port: httpPort, TS: time.Now().Unix()}
 	in.Sig = identSig(key, kind, in)
+	in.Ver = version
 	return in
 }
 
@@ -267,6 +278,9 @@ func cleanName(s string) string {
 func (a *Agent) observe(in Ident, addr string, verified bool) {
 	if in.ID == "" || addr == "" || in.Port <= 0 {
 		return
+	}
+	if verified {
+		a.peerVersion(in.Ver)
 	}
 	now := time.Now()
 	a.mu.Lock()

@@ -79,6 +79,9 @@ body.dragging .dev.online.hover .drop{opacity:1}
 .pill .dot.on{background:var(--ok)}
 .warn{background:color-mix(in srgb,#f5a524 16%,var(--card));border:1px solid color-mix(in srgb,#f5a524 45%,var(--line));border-radius:12px;padding:12px 14px;display:flex;align-items:center;gap:12px;margin-bottom:16px}
 .warn .t{flex:1}
+.note{background:color-mix(in srgb,var(--accent) 14%,var(--card));border:1px solid color-mix(in srgb,var(--accent) 40%,var(--line));border-radius:12px;padding:10px 14px;display:flex;align-items:center;gap:12px;margin-bottom:16px}
+.note .t{flex:1}
+.note[hidden],.warn[hidden]{display:none}
 .modal{position:fixed;inset:0;background:rgba(5,7,12,.55);display:grid;place-items:center;z-index:8;padding:20px}
 .modal[hidden]{display:none}
 .modal .box{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:24px;max-width:420px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.4);text-align:center}
@@ -136,6 +139,7 @@ a{color:var(--accent);cursor:pointer}
     <button id="btnSettings">Settings</button>
   </header>
 
+  <div class="note" id="upNote" hidden><div class="t"></div><button class="ghost" id="btnUpNote">OK</button></div>
   <div class="warn" id="fw" hidden><div class="t"></div><button class="primary" id="btnFw">Fix it</button></div>
 
   <h2>Your computers</h2>
@@ -174,6 +178,11 @@ a{color:var(--accent);cursor:pointer}
       <div class="field"><label>This computer's name</label><input type="text" id="setName"></div>
       <div class="field"><label>Save received files to</label><input type="text" id="setDir"></div>
       <div class="field"><label class="check"><input type="checkbox" id="setCopy"> Copy text and links I receive to the clipboard automatically</label></div>
+      <div class="field"><label>Updates</label>
+        <label class="check"><input type="checkbox" id="setUpdate"> Install updates automatically (Beam restarts by itself, never during a transfer)</label>
+        <div class="hint" id="upStatus" style="margin:8px 0;overflow-wrap:anywhere"></div>
+        <div style="display:flex;gap:8px"><button id="btnUpInstall" class="primary" hidden>Install update</button><button id="btnUpCheck">Check now</button></div>
+      </div>
       <div class="field"><label>Install on another computer over this network (no internet needed)</label><button id="btnInvite">Show install command</button><div class="invite" id="invite2"></div></div>
       <div class="field"><label>Group code (advanced)</label><div class="pair" id="code"></div><div class="hint">Pairing does this for you. A computer that enters this code below joins the same group.</div></div>
       <div class="field"><label>Join a group by code (advanced)</label><div class="inline"><input type="text" id="joinCode" placeholder="XXXX-XXXX-XXXX-XXXX"><button id="btnJoin">Join</button></div></div>
@@ -205,7 +214,7 @@ const H = {'X-Beam-Local': '1'};
 const JUNK = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini', '.localized']);
 const ICON_MAC = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="11" rx="1.6"/><path d="M2 19h20"/></svg>';
 const ICON_PC = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="1.6"/><path d="M9 20h6M12 16v4"/></svg>';
-let S = null, settingsFilled = false, pickPeer = null;
+let S = null, settingsFilled = false, pickPeer = null, loadedVer = null, upNoteSeen = false;
 const mem = {};
 
 async function api(path, body) {
@@ -238,6 +247,9 @@ function render() {
   $('#verBadge').textContent = 'v' + S.me.version;
   document.title = `Beam ${S.me.version}`;
   $('#setCopy').checked = S.me.auto_copy !== false;
+  if (loadedVer === null) loadedVer = S.me.version;
+  else if (S.me.version !== loadedVer) { location.reload(); return; } // updated: load the new page
+  renderUpdate();
   renderDevices(); renderNearby(); renderTransfers(); renderSetup(); renderPair(); renderShare();
   if (!settingsFilled) {
     settingsFilled = true;
@@ -247,6 +259,34 @@ function render() {
   $('#code').textContent = S.me.code;
   const on = onlinePeers();
   $('#overlayText').textContent = on.length === 1 ? `Drop anywhere to send to ${on[0].name}` : on.length ? 'Drop onto a computer' : 'No other computer is online';
+}
+
+function renderUpdate() {
+  const u = S.update || {}, latest = u.latest ? `Beam ${u.latest}` : 'The new version';
+  $('#setUpdate').checked = u.auto !== false;
+  const msg = {
+    idle: `Beam ${S.me.version}.`,
+    checking: 'Checking for updates…',
+    current: `Beam ${S.me.version} is the latest version.` + (u.checked_at ? ` Checked ${ago(u.checked_at)}.` : ''),
+    available: `${latest} is available.`,
+    waiting: `${latest} is ready to install. Waiting for transfers to finish…`,
+    downloading: `Downloading ${latest}…`,
+    installing: `Installing ${latest}…`,
+    restarting: `Restarting with ${latest}…`,
+    manual: u.latest ? `${latest} is available. Download it from the releases page.` : 'Updates for this computer come from the releases page.',
+    error: u.error || 'Couldn\'t check for updates.',
+  }[u.status] || `Beam ${S.me.version}.`;
+  $('#upStatus').textContent = msg;
+  $('#btnUpInstall').hidden = u.status !== 'available';
+  $('#btnUpInstall').textContent = u.status === 'available' ? `Install ${u.latest}` : 'Install update';
+  $('#btnUpCheck').disabled = ['checking','downloading','installing','restarting'].includes(u.status);
+  const note = $('#upNote');
+  let text = '';
+  if (u.updated_from && !upNoteSeen) text = `Beam updated itself from ${u.updated_from} to ${S.me.version}.`;
+  else if (['downloading','installing','restarting'].includes(u.status)) text = msg;
+  note.hidden = !text;
+  if (text) note.querySelector('.t').textContent = text;
+  $('#btnUpNote').hidden = !u.updated_from;
 }
 
 function renderDevices() {
@@ -456,6 +496,12 @@ async function shareNow() {
 $('#btnShare').onclick = shareNow;
 $('#shareText').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); shareNow(); } });
 $('#btnClearTexts').onclick = () => api('/api/local/text/clear', {}).catch(e => toast(e.message));
+$('#setUpdate').onchange = e => api('/api/local/settings', {auto_update: e.target.checked}).then(() => toast(e.target.checked ? 'Updates install automatically' : 'Updates install only when you choose')).catch(x => toast(x.message));
+$('#btnUpCheck').onclick = () => api('/api/local/update/check', {force: true}).catch(x => toast(x.message));
+$('#btnUpInstall').onclick = () => api('/api/local/update/install', {}).catch(x => toast(x.message));
+$('#btnUpNote').onclick = () => { upNoteSeen = true; $('#upNote').hidden = true; };
+// Opening the window looks for an update (at most every few minutes).
+api('/api/local/update/check', {}).catch(() => {});
 $('#setCopy').onchange = e => api('/api/local/settings', {auto_copy: e.target.checked}).then(() => toast('Saved')).catch(x => toast(x.message));
 // Pasting anywhere in the window (outside a text field) puts the text in the share box.
 document.addEventListener('paste', e => {

@@ -66,6 +66,19 @@ func (a *Agent) routes() http.Handler {
 		go a.sendClipboard()
 		w.WriteHeader(204)
 	}))
+	// {"force": true}: check now ("Check now"); otherwise at most every few minutes (window opened)
+	m.HandleFunc("POST /api/local/update/check", a.local(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Force bool `json:"force"`
+		}
+		readJSON(r, &req)
+		a.checkUpdateSoon(req.Force)
+		w.WriteHeader(204)
+	}))
+	m.HandleFunc("POST /api/local/update/install", a.local(func(w http.ResponseWriter, r *http.Request) {
+		go a.runUpdate(true)
+		w.WriteHeader(204)
+	}))
 
 	// peer API: other devices in the group
 	m.HandleFunc("GET /api/peer/hello", a.hHello)
@@ -235,7 +248,7 @@ func (a *Agent) hState(w http.ResponseWriter, r *http.Request) {
 		views[i] = t.view()
 	}
 	writeJSON(w, map[string]any{"me": me, "peers": peers, "transfers": views, "texts": a.textViews(),
-		"tailscale": tsState, "firewall": fw, "pair_in": pin, "pair_out": pout,
+		"tailscale": tsState, "firewall": fw, "pair_in": pin, "pair_out": pout, "update": a.updateState(),
 		"links": map[string]string{"releases": releasesURL, "mac_cmd": macInstallCmd}})
 }
 
@@ -275,6 +288,7 @@ func (a *Agent) hSettings(w http.ResponseWriter, r *http.Request) {
 		Name        *string `json:"name"`
 		DownloadDir *string `json:"download_dir"`
 		AutoCopy    *bool   `json:"auto_copy"`
+		AutoUpdate  *bool   `json:"auto_update"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		http.Error(w, "bad request", 400)
@@ -294,6 +308,14 @@ func (a *Agent) hSettings(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		a.cfg.NoAutoCopy = !*req.AutoCopy
 		a.mu.Unlock()
+	}
+	if req.AutoUpdate != nil {
+		a.mu.Lock()
+		a.cfg.NoAutoUpdate = !*req.AutoUpdate
+		a.mu.Unlock()
+		if *req.AutoUpdate {
+			a.checkUpdateSoon(true)
+		}
 	}
 	if req.DownloadDir != nil {
 		d := strings.TrimSpace(*req.DownloadDir)

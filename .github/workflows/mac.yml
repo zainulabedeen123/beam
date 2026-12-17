@@ -20,7 +20,7 @@ jobs:
           go-version: '1.24'
 
       - name: Version
-        run: echo "VERSION=$(sed -n 's/^const version = "\(.*\)"/\1/p' main.go)" >> "$GITHUB_ENV"
+        run: echo "VERSION=$(sed -n 's/^var version = "\(.*\)"/\1/p' main.go)" >> "$GITHUB_ENV"
 
       - name: Go agent (universal) and Windows binary
         env:
@@ -69,6 +69,43 @@ jobs:
           for i in $(seq 1 30); do curl -fs -H 'X-Beam-Local: 1' http://127.0.0.1:47800/api/local/state >/dev/null && break; sleep 0.5; done
           curl -fs -H 'X-Beam-Local: 1' http://127.0.0.1:47800/api/local/state | head -c 300; echo
           curl -fs -X POST -H 'X-Beam-Local: 1' http://127.0.0.1:47800/api/local/quit -d '{}' || true
+
+      - name: Update test (1.2.9 replaces itself with a signed 9.9.9 bundle)
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          set -e
+          T="$RUNNER_TEMP/upd"; rm -rf "$T"; mkdir -p "$T/srv" "$T/home/Applications" "$T/beamhome"
+          go build -o "$T/rel" ./tools/release
+          PUB=$("$T/rel" keygen "$T/test.key")
+          build_app() { # $1 = version, $2 = destination .app
+            cp -R build/Beam.app "$2"
+            GOOS=darwin GOARCH=$(go env GOARCH) go build -trimpath -ldflags "-s -w -X main.version=$1 -X main.updatePubKey=$PUB" -o "$2/Contents/MacOS/beam" .
+            codesign --force --deep -s - "$2"
+          }
+          build_app 1.2.9 "$T/home/Applications/Beam.app"
+          mkdir -p "$T/new"; build_app 9.9.9 "$T/new/Beam.app"
+          (cd "$T/new" && ditto -c -k --keepParent Beam.app "$T/srv/Beam-mac.zip")
+          "$T/rel" sign -key "$T/test.key" -version 9.9.9 -dir "$T/srv"
+          "$T/rel" serve -dir "$T/srv" -addr 127.0.0.1:47990 &
+          export HOME="$T/home" BEAM_HOME="$T/beamhome" BEAM_NO_INTEGRATION=1 BEAM_NO_TAILSCALE=1 BEAM_NO_SWEEP=1 BEAM_UPDATE_URL=http://127.0.0.1:47990/
+          "$HOME/Applications/Beam.app/Contents/MacOS/beam" run &
+          api() { curl -fs -H 'X-Beam-Local: 1' "$@"; }
+          ver() { api http://127.0.0.1:47800/api/local/ping 2>/dev/null | sed -n 's/.*"version":"\([^"]*\)".*/\1/p'; }
+          for i in $(seq 1 40); do [ "$(ver)" = 1.2.9 ] && break; sleep 0.5; done
+          [ "$(ver)" = 1.2.9 ] || { echo "old version did not start"; exit 1; }
+          api -X POST -d '{"force":true}' http://127.0.0.1:47800/api/local/update/check
+          for i in $(seq 1 180); do [ "$(ver)" = 9.9.9 ] && break; sleep 0.5; done
+          [ "$(ver)" = 9.9.9 ] || { echo "did not update"; cat "$BEAM_HOME/beam.log"; exit 1; }
+          api http://127.0.0.1:47800/api/local/state | grep -q '"updated_from":"1.2.9"' || { echo "updated_from missing"; exit 1; }
+          "$HOME/Applications/Beam.app/Contents/MacOS/beam" version | grep -qx 'beam 9.9.9'
+          test -x "$HOME/Applications/Beam.app/Contents/MacOS/BeamApp"
+          codesign --verify --deep "$HOME/Applications/Beam.app"
+          for i in $(seq 1 60); do [ ! -e "$HOME/Applications/Beam.app.old" ] && break; sleep 0.5; done
+          [ ! -e "$HOME/Applications/Beam.app.old" ] || { echo "old bundle left behind"; exit 1; }
+          grep -E 'update|started' "$BEAM_HOME/beam.log"
+          api -X POST -d '{}' http://127.0.0.1:47800/api/local/quit || true
+          echo "UPDATE TEST PASSED"
 
       - uses: actions/upload-artifact@v4
         with:
