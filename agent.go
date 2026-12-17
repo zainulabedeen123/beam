@@ -27,6 +27,24 @@ type Peer struct {
 	Port                   int
 	Paired                 bool
 	LastSeen, LastVerified time.Time
+	Known                  []string // recent verified addresses, newest first
+}
+
+const maxKnown = 4
+
+// remember puts addr at the front of the peer's known addresses.
+func (p *Peer) remember(addr string) bool {
+	if len(p.Known) > 0 && p.Known[0] == addr {
+		return false
+	}
+	k := []string{addr}
+	for _, x := range p.Known {
+		if x != addr && len(k) < maxKnown {
+			k = append(k, x)
+		}
+	}
+	p.Known = k
+	return true
 }
 
 func (p Peer) online() bool { return !p.LastSeen.IsZero() && time.Since(p.LastSeen) < 12*time.Second }
@@ -37,7 +55,8 @@ type Agent struct {
 	cfg       *Config
 	peers     map[string]*Peer
 	transfers []*Transfer
-	incoming  map[string]*Incoming
+	texts     []*TextMsg
+	incoming map[string]*Incoming
 	invites   map[string]time.Time
 	dirty     bool
 	linksKey  string
@@ -79,7 +98,8 @@ func newAgent(cfg *Config) *Agent {
 		quit:     make(chan struct{}),
 	}
 	for _, r := range cfg.Peers {
-		a.peers[r.ID] = &Peer{ID: r.ID, Name: r.Name, OS: r.OS, Addr: r.Addr, Port: r.Port, Paired: true}
+		a.peers[r.ID] = &Peer{ID: r.ID, Name: r.Name, OS: r.OS, Addr: r.Addr, Port: r.Port, Paired: true,
+			Known: append([]string(nil), r.Known...)}
 	}
 	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 15 * time.Second}
 	a.xfer = &http.Client{Transport: &http.Transport{
@@ -271,6 +291,13 @@ func (a *Agent) observe(in Ident, addr string, verified bool) {
 		p.LastSeen = now
 		if verified {
 			p.LastVerified = now
+			if !contains(p.Known, addr) {
+				p.Known = append(p.Known, addr) // keep the Tailscale address as a fallback
+				if len(p.Known) > maxKnown {
+					p.Known = p.Known[len(p.Known)-maxKnown:]
+				}
+				a.dirty = true
+			}
 		}
 		a.mu.Unlock()
 		return
@@ -283,6 +310,9 @@ func (a *Agent) observe(in Ident, addr string, verified bool) {
 	p.Name, p.OS, p.Addr, p.Port, p.Paired, p.LastSeen = name, in.OS, addr, in.Port, verified, now
 	if verified {
 		p.LastVerified = now
+		if p.remember(addr) {
+			a.dirty = true
+		}
 	}
 	a.mu.Unlock()
 	if identity {
@@ -296,7 +326,8 @@ func (a *Agent) syncPeersLocked() {
 	recs := []PeerRec{}
 	for _, p := range a.peers {
 		if p.Paired {
-			recs = append(recs, PeerRec{ID: p.ID, Name: p.Name, OS: p.OS, Addr: p.Addr, Port: p.Port})
+			recs = append(recs, PeerRec{ID: p.ID, Name: p.Name, OS: p.OS, Addr: p.Addr, Port: p.Port,
+				Known: append([]string(nil), p.Known...)})
 		}
 	}
 	sort.Slice(recs, func(i, j int) bool { return recs[i].Name < recs[j].Name })
@@ -389,6 +420,15 @@ func (a *Agent) janitor() {
 			a.saveConfig()
 		}
 	}
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }
 
 func humanSize(n int64) string {

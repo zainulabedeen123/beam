@@ -15,7 +15,23 @@ body{min-height:100vh}
 .wrap{max-width:940px;margin:0 auto;padding:28px 24px 80px}
 header{display:flex;align-items:center;gap:12px;margin-bottom:8px}
 .logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:grid;place-items:center;flex:none}
-.brand{font-weight:700;font-size:18px;letter-spacing:-.01em}
+.brand{font-weight:700;font-size:18px;letter-spacing:-.01em;display:flex;align-items:center;gap:8px}
+.ver{font-size:11.5px;font-weight:600;color:var(--muted);background:var(--card2);border:1px solid var(--line);border-radius:999px;padding:1px 8px;letter-spacing:0}
+.share{display:flex;flex-direction:column;gap:10px}
+.share textarea{font:inherit;background:var(--card2);border:1px solid var(--line);color:var(--text);padding:10px 12px;border-radius:10px;width:100%;min-height:64px;max-height:240px;resize:vertical}
+.share textarea:focus{outline:none;border-color:var(--accent)}
+.share .bar2{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.share .bar2 .hint{margin:0;flex:1;min-width:160px}
+select{font:inherit;background:var(--card);border:1px solid var(--line);color:var(--text);padding:7px 10px;border-radius:9px}
+.msg{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:11px 14px;display:flex;gap:12px;align-items:flex-start}
+.msg .body{flex:1;min-width:0}
+.msg .meta{font-size:12px;color:var(--muted);margin-bottom:3px}
+.msg .meta.bad{color:var(--bad)}
+.msg .txt2{white-space:pre-wrap;word-break:break-word;max-height:7.5em;overflow:hidden;font-size:13.5px}
+.msg .txt2 a{word-break:break-all}
+.msg .btns2{display:flex;gap:6px;flex:none}
+.msg .btns2 button{padding:4px 10px;font-size:12.5px}
+.check{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text);cursor:pointer}
 .me{color:var(--muted);font-size:12.5px}
 .spacer{flex:1}
 button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--text);padding:7px 12px;border-radius:9px;cursor:pointer;white-space:nowrap}
@@ -114,7 +130,7 @@ a{color:var(--accent);cursor:pointer}
   <div class="banner">Beam isn't running on this computer. Start it from the Start menu or Applications; this page reconnects by itself.</div>
   <header>
     <div class="logo"><svg width="20" height="20" viewBox="0 0 32 32"><path d="M18 3L6 19h9l-2 10 13-17h-9z" fill="#fff"/></svg></div>
-    <div><div class="brand">Beam</div><div class="me" id="me">connecting…</div></div>
+    <div><div class="brand">Beam <span class="ver" id="verBadge" title="Installed version"></span></div><div class="me" id="me">connecting…</div></div>
     <div class="spacer"></div>
     <button id="btnRecv">Received files</button>
     <button id="btnSettings">Settings</button>
@@ -128,6 +144,15 @@ a{color:var(--accent);cursor:pointer}
   <div class="stack" id="empty" hidden>
     <div class="card"><div class="looking"><div class="spin"></div><div><b style="color:var(--text)">Looking for your other computers…</b><br>Open Beam on them. Each one shows up here by itself; click <b>Pair</b> once and they stay connected.</div></div></div>
   </div>
+
+  <section id="shareWrap" hidden>
+    <h2>Share text or a link <span class="spacer"></span><button class="ghost" id="btnClearTexts" hidden>Clear</button></h2>
+    <div class="card share">
+      <textarea id="shareText" placeholder="Type or paste text or a link (Ctrl+V anywhere in this window)"></textarea>
+      <div class="bar2"><div class="hint" id="shareHint"></div><select id="shareTo" hidden></select><button class="primary" id="btnShare">Send</button></div>
+    </div>
+    <div class="list" id="texts" style="margin-top:10px"></div>
+  </section>
 
   <div id="tsWrap"><h2>Connection</h2><div class="card" id="ts"></div></div>
 
@@ -148,6 +173,7 @@ a{color:var(--accent);cursor:pointer}
     <div class="panel">
       <div class="field"><label>This computer's name</label><input type="text" id="setName"></div>
       <div class="field"><label>Save received files to</label><input type="text" id="setDir"></div>
+      <div class="field"><label class="check"><input type="checkbox" id="setCopy"> Copy text and links I receive to the clipboard automatically</label></div>
       <div class="field"><label>Install on another computer over this network (no internet needed)</label><button id="btnInvite">Show install command</button><div class="invite" id="invite2"></div></div>
       <div class="field"><label>Group code (advanced)</label><div class="pair" id="code"></div><div class="hint">Pairing does this for you. A computer that enters this code below joins the same group.</div></div>
       <div class="field"><label>Join a group by code (advanced)</label><div class="inline"><input type="text" id="joinCode" placeholder="XXXX-XXXX-XXXX-XXXX"><button id="btnJoin">Join</button></div></div>
@@ -209,7 +235,10 @@ function onlinePeers() { return paired().filter(p => p.online); }
 
 function render() {
   $('#me').textContent = `${S.me.name} · ${S.me.ips[0] || 'no network'}`;
-  renderDevices(); renderNearby(); renderTransfers(); renderSetup(); renderPair();
+  $('#verBadge').textContent = 'v' + S.me.version;
+  document.title = `Beam ${S.me.version}`;
+  $('#setCopy').checked = S.me.auto_copy !== false;
+  renderDevices(); renderNearby(); renderTransfers(); renderSetup(); renderPair(); renderShare();
   if (!settingsFilled) {
     settingsFilled = true;
     $('#setName').value = S.me.name; $('#setDir').value = S.me.download_dir;
@@ -367,11 +396,15 @@ function renderTransfers() {
     el.querySelector('.bar i').style.width = (t.status === 'done' ? 100 : pct) + '%';
     let info;
     if (active) {
-      const m = mem[t.id] || (mem[t.id] = {done: t.done, t: now, speed: 0});
-      const dt = now - m.t;
-      if (dt >= 0.5) { const inst = Math.max(0, (t.done - m.done) / dt); m.speed = m.speed ? m.speed * 0.55 + inst * 0.45 : inst; m.done = t.done; m.t = now; }
-      const eta = m.speed > 0 ? ` · ${fmtT((t.total - t.done) / m.speed)} left` : '';
-      info = `${fmtB(t.done)} of ${fmtB(t.total)} · ${fmtB(m.speed)}/s${eta}`;
+      // Speed over the last few seconds (a sliding window), not one early sample:
+      // a connection starts slowly, so its first second says little about the rest.
+      const m = mem[t.id] || (mem[t.id] = {samples: []});
+      m.samples.push([now, t.done]);
+      while (m.samples.length > 2 && now - m.samples[0][0] > 5) m.samples.shift();
+      const [t0, d0] = m.samples[0], span = now - t0;
+      const speed = span >= 1.5 ? Math.max(0, (t.done - d0) / span) : 0;
+      if (!speed || (t.elapsed || 0) < 2) info = `${fmtB(t.done)} of ${fmtB(t.total)} · starting…`;
+      else info = `${fmtB(t.done)} of ${fmtB(t.total)} · ${fmtB(speed)}/s · ${fmtT((t.total - t.done) / speed)} left`;
     } else if (t.status === 'done') {
       info = `${fmtB(t.total)} · ${t.files} file${t.files === 1 ? '' : 's'} · ${fmtT(t.elapsed)} · avg ${fmtB(t.elapsed > 0 ? t.total / t.elapsed : t.total)}/s`;
     } else {
@@ -380,6 +413,60 @@ function renderTransfers() {
     el.querySelector('.info').textContent = info;
   }
 }
+
+// ---------- text & links ----------
+function linkify(s) {
+  return esc(s).replace(/(https?:\/\/[^\s<]+|www\.[^\s<]+)/gi, u => `<a data-url="${u}">${u}</a>`);
+}
+function renderShare() {
+  const on = onlinePeers();
+  $('#shareWrap').hidden = paired().length === 0;
+  const sel = $('#shareTo'), opts = on.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+  if (sel.dataset.html !== opts) { const v = sel.value; sel.dataset.html = opts; sel.innerHTML = opts; if (on.some(p => p.id === v)) sel.value = v; }
+  sel.hidden = on.length < 2;
+  $('#btnShare').disabled = on.length === 0;
+  $('#shareHint').textContent = on.length === 0 ? 'None of your other computers is online.' : on.length === 1 ? `Sends to ${on[0].name}, straight to its clipboard. Ctrl+Enter sends.` : 'Send to:';
+  const list = S.texts || [];
+  $('#btnClearTexts').hidden = list.length === 0;
+  const html = list.map(m => {
+    const who = m.dir === 'in' ? `From ${esc(m.peer_name)}` : `To ${esc(m.peer_name)}`;
+    const st = m.status === 'failed' ? ` · not sent: ${esc(m.error || '')}` : m.status === 'sending' ? ' · sending…' : m.copied ? ' · copied to clipboard' : '';
+    const when = new Date(m.at * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+    const open = m.link ? `<button data-open="${esc(m.id)}">Open</button>` : '';
+    return `<div class="msg"><div class="arrow">${m.dir === 'in' ? '↓' : '↑'}</div><div class="body"><div class="meta${m.status === 'failed' ? ' bad' : ''}">${who} · ${when}${st}</div><div class="txt2">${linkify(m.text)}</div></div><div class="btns2">${open}<button data-copyid="${esc(m.id)}">Copy</button></div></div>`;
+  }).join('');
+  const box = $('#texts');
+  if (setHTML(box, html)) {
+    box.querySelectorAll('[data-copyid]').forEach(b => b.onclick = () => api('/api/local/text/copy', {id: b.dataset.copyid}).then(() => toast('Copied')).catch(e => toast(e.message)));
+    box.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { const m = list.find(x => x.id === b.dataset.open); if (m) openLink(m.text.trim()); });
+    box.querySelectorAll('a[data-url]').forEach(a => a.onclick = e => { e.preventDefault(); openLink(a.dataset.url); });
+  }
+}
+function openLink(u) { api('/api/local/open-url', {url: u}).catch(e => toast(e.message)); }
+async function shareNow() {
+  const text = $('#shareText').value, on = onlinePeers();
+  if (!text.trim()) { $('#shareText').focus(); return; }
+  const peer = on.length === 1 ? on[0].id : $('#shareTo').value;
+  if (!peer) { toast('None of your other computers is online.'); return; }
+  $('#btnShare').disabled = true;
+  try { const m = await api('/api/local/text', {peer, text}); $('#shareText').value = ''; toast(`Sent to ${m.peer_name}`); }
+  catch (e) { toast('Not sent: ' + e.message); }
+  $('#btnShare').disabled = false;
+}
+$('#btnShare').onclick = shareNow;
+$('#shareText').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); shareNow(); } });
+$('#btnClearTexts').onclick = () => api('/api/local/text/clear', {}).catch(e => toast(e.message));
+$('#setCopy').onchange = e => api('/api/local/settings', {auto_copy: e.target.checked}).then(() => toast('Saved')).catch(x => toast(x.message));
+// Pasting anywhere in the window (outside a text field) puts the text in the share box.
+document.addEventListener('paste', e => {
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+  const text = e.clipboardData && e.clipboardData.getData('text/plain');
+  if (!text || $('#shareWrap').hidden) return;
+  e.preventDefault();
+  const box = $('#shareText'); box.value = text; box.focus();
+  $('#shareWrap').scrollIntoView({behavior: 'smooth', block: 'center'});
+});
 
 // ---------- invites ----------
 async function loadInvite(box) {

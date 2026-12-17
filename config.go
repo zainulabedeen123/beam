@@ -19,6 +19,9 @@ type PeerRec struct {
 	OS   string `json:"os"`
 	Addr string `json:"addr"`
 	Port int    `json:"port"`
+	// Known: other addresses it was reached at recently (another Wi-Fi, Tailscale),
+	// newest first, so it is found again at once when the network changes back.
+	Known []string `json:"known,omitempty"`
 }
 
 type Config struct {
@@ -27,7 +30,8 @@ type Config struct {
 	Key         string    `json:"key"`                 // shared group secret (the pairing code)
 	PrevKeys    []string  `json:"prev_keys,omitempty"` // keys this computer's group used before (to move stragglers along)
 	DownloadDir string    `json:"download_dir"`
-	Peers       []PeerRec `json:"peers"`
+	NoAutoCopy  bool      `json:"no_auto_copy,omitempty"` // don't put received text on the clipboard
+	Peers      []PeerRec `json:"peers"`
 	Seeds       []string  `json:"seeds,omitempty"` // host:port addresses to probe (from an invite)
 }
 

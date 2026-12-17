@@ -51,6 +51,12 @@ faster local connection.
 | Windows Explorer | Right-click → **Send to → Beam - MacBook** (Windows 11: *Show more options* → Send to) |
 | Terminal / PowerShell | `beam send --to MacBook file1 folder2` |
 
+### Text and links
+Type or paste in **Share text or a link** in the Beam window (Ctrl+V anywhere in the window fills it in)
+and click **Send**. It arrives on the other computer's clipboard, ready to paste, with a notification, and is
+listed in its window with **Copy** and, for links, **Open**. You can also click **Send clipboard text** in the
+tray / menu-bar menu, or run `beam text "some text"`. Turn off the automatic clipboard copy in Settings.
+
 Received files land in **Downloads/Beam** (you can change this in Settings), with folder structure kept.
 A file never overwrites an existing one: a second copy becomes `name (1).ext`. You get a notification when
 something arrives.
@@ -66,6 +72,11 @@ Through Tailscale expect somewhat less (it encrypts), and much less if Tailscale
 - When a paired computer is missing, and right after this computer's network changes, Beam scans the local network.
 - With Tailscale it also contacts every online device on your Tailscale account.
 - If a computer was switched off while the group changed, it's moved to the new group when it comes back.
+- Each computer remembers the last few addresses of its partners (home Wi-Fi, office, Tailscale) and tries
+  them all, so switching networks reconnects within seconds.
+- Beam keeps running in the background: closing the window doesn't stop it, and if it ever crashes it
+  restarts by itself (Windows: a small supervisor; Mac: launchd). Only **Quit Beam** stops it, until the next login.
+- The installed version is shown in the title bar and next to the Beam logo.
 
 ## Security
 Paired computers share a secret group key. Pairing exchanges it with an X25519 key exchange, confirmed

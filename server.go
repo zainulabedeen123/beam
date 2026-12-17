@@ -59,6 +59,13 @@ func (a *Agent) routes() http.Handler {
 		w.WriteHeader(204)
 	}))
 	m.HandleFunc("POST /api/local/open-url", a.local(a.hOpenURL))
+	m.HandleFunc("POST /api/local/text", a.local(a.hSendText))
+	m.HandleFunc("POST /api/local/text/copy", a.local(a.hCopyText))
+	m.HandleFunc("POST /api/local/text/clear", a.local(a.hClearTexts))
+	m.HandleFunc("POST /api/local/text/clipboard", a.local(func(w http.ResponseWriter, r *http.Request) {
+		go a.sendClipboard()
+		w.WriteHeader(204)
+	}))
 
 	// peer API: other devices in the group
 	m.HandleFunc("GET /api/peer/hello", a.hHello)
@@ -67,6 +74,7 @@ func (a *Agent) routes() http.Handler {
 	m.HandleFunc("POST /api/peer/finish/{tid}", a.peerAuth(a.hFinish))
 	m.HandleFunc("POST /api/peer/abort/{tid}", a.peerAuth(a.hAbort))
 	m.HandleFunc("POST /api/peer/rekey", a.peerAuth(a.hPeerRekey))
+	m.HandleFunc("POST /api/peer/text", a.peerAuth(a.hPeerText))
 	// pairing: open to any Beam on the network; nothing happens until you accept
 	m.HandleFunc("POST /api/peer/pair/request", a.hPeerPairRequest)
 	m.HandleFunc("GET /api/peer/pair/status/{rid}", a.hPeerPairStatus)
@@ -80,7 +88,7 @@ func (a *Agent) routes() http.Handler {
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
-	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(v)
 }
@@ -163,10 +171,15 @@ func (a *Agent) hOpenURL(w http.ResponseWriter, r *http.Request) {
 		URL string `json:"url"`
 	}
 	readJSON(r, &req)
-	if !strings.HasPrefix(req.URL, "https://") {
-		http.Error(w, "only https links", 400)
+	u := strings.TrimSpace(req.URL)
+	if strings.HasPrefix(strings.ToLower(u), "www.") {
+		u = "https://" + u
+	}
+	if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") || strings.ContainsAny(u, " \t\r\n\"") {
+		http.Error(w, "only web links can be opened", 400)
 		return
 	}
+	req.URL = u
 	openURL(req.URL)
 	w.WriteHeader(204)
 }
@@ -189,7 +202,7 @@ type PeerView struct {
 func (a *Agent) hState(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	me := map[string]any{"id": a.cfg.ID, "name": a.cfg.Name, "os": runtime.GOOS, "code": fmtKey(a.cfg.Key),
-		"download_dir": a.cfg.DownloadDir, "port": httpPort, "version": version}
+		"download_dir": a.cfg.DownloadDir, "port": httpPort, "version": version, "auto_copy": !a.cfg.NoAutoCopy}
 	peers := []PeerView{}
 	for _, p := range a.peers {
 		if !p.Paired && !p.online() {
@@ -221,7 +234,7 @@ func (a *Agent) hState(w http.ResponseWriter, r *http.Request) {
 	for i, t := range ts {
 		views[i] = t.view()
 	}
-	writeJSON(w, map[string]any{"me": me, "peers": peers, "transfers": views,
+	writeJSON(w, map[string]any{"me": me, "peers": peers, "transfers": views, "texts": a.textViews(),
 		"tailscale": tsState, "firewall": fw, "pair_in": pin, "pair_out": pout,
 		"links": map[string]string{"releases": releasesURL, "mac_cmd": macInstallCmd}})
 }
@@ -261,6 +274,7 @@ func (a *Agent) hSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name        *string `json:"name"`
 		DownloadDir *string `json:"download_dir"`
+		AutoCopy    *bool   `json:"auto_copy"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		http.Error(w, "bad request", 400)
@@ -274,6 +288,11 @@ func (a *Agent) hSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		a.mu.Lock()
 		a.cfg.Name = n
+		a.mu.Unlock()
+	}
+	if req.AutoCopy != nil {
+		a.mu.Lock()
+		a.cfg.NoAutoCopy = !*req.AutoCopy
 		a.mu.Unlock()
 	}
 	if req.DownloadDir != nil {

@@ -40,7 +40,8 @@ var (
 	procSetAppID            = shell32.NewProc("SetCurrentProcessExplicitAppUserModelID")
 )
 
-const windowTitle = "Beam"
+// The title bar shows the installed version. findBeamWindow looks for this exact title.
+const windowTitle = "Beam " + version
 
 func findBeamWindow() uintptr {
 	cls, _ := syscall.UTF16PtrFromString("webview")
@@ -198,13 +199,16 @@ func runTray(a *Agent) {
 	runtime.LockOSThread()
 	systray.Run(func() {
 		systray.SetIcon(beamICO)
-		systray.SetTooltip("Beam")
+		systray.SetTooltip(windowTitle)
 		systray.SetOnTapped(openUI)
 		mOpen := systray.AddMenuItem("Open Beam", "Show the Beam window")
 		mRecv := systray.AddMenuItem("Received files", "Open the folder with files you received")
+		mClip := systray.AddMenuItem("Send clipboard text", "Send the text or link you copied to your other computer")
 		systray.AddSeparator()
 		mStatus := systray.AddMenuItem("Starting…", "")
 		mStatus.Disable()
+		mVer := systray.AddMenuItem("Version "+version, "")
+		mVer.Disable()
 		systray.AddSeparator()
 		mQuit := systray.AddMenuItem("Quit Beam", "Stop Beam until you log in again")
 		go func() {
@@ -215,11 +219,13 @@ func runTray(a *Agent) {
 				if s, _ := a.trayStatus(); s != last {
 					last = s
 					mStatus.SetTitle(s)
-					systray.SetTooltip("Beam: " + s)
+					systray.SetTooltip(windowTitle + ": " + s)
 				}
 				select {
 				case <-mOpen.ClickedCh:
 					openUI()
+				case <-mClip.ClickedCh:
+					go a.sendClipboard()
 				case <-mRecv.ClickedCh:
 					d := a.downloadDir()
 					os.MkdirAll(d, 0755)

@@ -7,6 +7,8 @@
 import Cocoa
 import WebKit
 
+let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+
 let agentURL = URL(string: "http://127.0.0.1:47800/")!
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate {
@@ -91,14 +93,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
             let img = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Beam")
             img?.isTemplate = true
             b.image = img
-            b.toolTip = "Beam"
+            b.toolTip = appVersion.isEmpty ? "Beam" : "Beam \(appVersion)"
         }
         let menu = NSMenu()
         menu.addItem(withTitle: "Open Beam", action: #selector(openBeam), keyEquivalent: "")
         menu.addItem(withTitle: "Received Files", action: #selector(openDownloads), keyEquivalent: "")
+        menu.addItem(withTitle: "Send Clipboard Text", action: #selector(sendClipboard), keyEquivalent: "")
         menu.addItem(.separator())
         statusLine = menu.addItem(withTitle: "Starting…", action: nil, keyEquivalent: "")
         statusLine.isEnabled = false
+        let verLine = menu.addItem(withTitle: "Version \(appVersion)", action: nil, keyEquivalent: "")
+        verLine.isEnabled = false
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Beam", action: #selector(quitBeam), keyEquivalent: "q")
         for item in menu.items { item.target = self }
@@ -126,6 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
     }
 
     @objc func openBeam() { showWindow() }
+    @objc func sendClipboard() { call("api/local/text/clipboard", method: "POST", body: Data("{}".utf8)) }
     @objc func openDownloads() { call("api/local/open-downloads", method: "POST", body: Data("{}".utf8)) }
     @objc func quitBeam() {
         call("api/local/quit", method: "POST", body: Data("{}".utf8)) { _ in exit(0) }
@@ -145,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUI
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
                              backing: .buffered, defer: false)
-            w.title = "Beam"
+            w.title = appVersion.isEmpty ? "Beam" : "Beam \(appVersion)"
             w.minSize = NSSize(width: 560, height: 460)
             w.contentView = wv
             w.isReleasedWhenClosed = false

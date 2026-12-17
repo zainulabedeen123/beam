@@ -18,7 +18,8 @@ function Start-Agent($name, $port, $disc) {
   $psi = New-Object System.Diagnostics.ProcessStartInfo $Exe, 'run'
   $psi.UseShellExecute = $false
   foreach ($kv in @{ BEAM_HOME = $home_; BEAM_PORT = "$port"; BEAM_DISC_PORT = "$disc"; BEAM_BIND = '127.0.0.1';
-                     BEAM_BEACON_TO = '47901,47911,47921'; BEAM_NO_SWEEP = '1'; BEAM_NO_INTEGRATION = '1'; BEAM_NO_TAILSCALE = '1' }.GetEnumerator()) {
+                     BEAM_BEACON_TO = '47901,47911,47921'; BEAM_NO_SWEEP = '1'; BEAM_NO_INTEGRATION = '1'; BEAM_NO_TAILSCALE = '1';
+                     BEAM_NO_CLIPBOARD = '1' }.GetEnumerator()) {
     $psi.EnvironmentVariables[$kv.Key] = $kv.Value
   }
   [System.Diagnostics.Process]::Start($psi) | Out-Null
@@ -100,6 +101,23 @@ Api 47910 "/api/local/relay/finish/$($relay.id)" @{} | Out-Null
 if ((Get-Content (Join-Path $work 'Alpha\Downloads\drop.txt')) -ne 'dropped it!') { throw 'relay content wrong' }
 Write-Host 'OK   window (relay) send Bravo -> Alpha'
 
+# ---- sharing text and links ----
+$msg = "Meeting notes`nline two with unicode: caf$([char]0xE9) $([char]0x2713) $([char]0x65E5)$([char]0x672C)"
+$r = Invoke-RestMethod -Uri 'http://127.0.0.1:47900/api/local/text' -Headers @{ 'X-Beam-Local' = '1' } -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes((@{ peer = 'Bravo'; text = $msg } | ConvertTo-Json)))
+if ($r.status -ne 'sent') { throw "text not sent: $($r | ConvertTo-Json)" }
+$got = @((Api 47910 '/api/local/state').texts)[0]
+if ($got.dir -ne 'in' -or $got.peer_name -ne 'Alpha' -or $got.text -ne $msg -or $got.link) { throw "text arrived wrong: $($got | ConvertTo-Json)" }
+Write-Host 'OK   text arrives intact (multi-line, unicode)'
+Api 47910 '/api/local/text' @{ peer = 'Alpha'; text = 'https://github.com/zainulabedeen123/beam' } | Out-Null
+$got = @((Api 47900 '/api/local/state').texts)[0]
+if (-not $got.link -or $got.dir -ne 'in') { throw 'link not recognised' }
+Write-Host 'OK   link sent back and recognised as a link'
+try { Api 47900 '/api/local/text' @{ peer = 'Bravo'; text = '   ' } | Out-Null; throw 'empty text accepted' } catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
+try { Api 47900 '/api/local/text' @{ peer = 'Bravo'; text = ('x' * 300KB) } | Out-Null; throw 'huge text accepted' } catch { if ($_.Exception.Response.StatusCode.value__ -ne 400) { throw } }
+try { Invoke-RestMethod -Uri 'http://127.0.0.1:47910/api/peer/text' -Method Post -Body '{"text":"spoof"}' -Headers @{ 'X-Beam-Id' = 'evil'; 'X-Beam-Sig' = 'x'; 'X-Beam-Ts' = '1' } | Out-Null; throw 'unsigned text accepted' } catch { if ($_.Exception.Response.StatusCode.value__ -ne 403) { throw } }
+if (@((Api 47910 '/api/local/state').texts | Where-Object { $_.text -eq 'spoof' }).Count) { throw 'spoofed text stored' }
+Write-Host 'OK   empty, oversized and unsigned text refused'
+
 # ---- security: wrong key must be refused, other sites can't use local API ----
 $code2 = 'AAAA-BBBB-CCCC-DDDD'
 try { Invoke-RestMethod -Uri 'http://127.0.0.1:47900/api/local/state' | Out-Null; throw 'local API answered without header' } catch { if ($_.Exception.Response.StatusCode.value__ -ne 403) { throw } }
@@ -154,7 +172,18 @@ if ($k.Count -ne 1) { throw 'computers ended up with different group codes' }
 Api 47920 '/api/local/send' @{ peer = 'Bravo'; paths = @("$src\readme (copy).txt") } | Out-Null
 WaitFor 'Charlie -> Bravo send works' { Test-Path "$bravoDl\readme (copy).txt" }
 
+# ---- stays running: if the agent dies, the supervisor brings it back ----
+WaitFor 'known addresses remembered in config' { ((Get-Content (Join-Path $work 'Alpha\config.json') -Raw | ConvertFrom-Json).peers | Where-Object { $_.name -eq 'Charlie' }).known } 30
+$agentPid = (Get-NetTCPConnection -LocalPort 47900 -State Listen).OwningProcess | Select-Object -First 1
+Stop-Process -Id $agentPid -Force
+WaitFor 'Alpha restarted by its supervisor after a crash' { try { $n = (Get-NetTCPConnection -LocalPort 47900 -State Listen -ErrorAction Stop).OwningProcess | Select-Object -First 1; $n -and $n -ne $agentPid -and (Api 47900 '/api/local/ping') } catch { $false } } 20
+WaitFor 'Alpha reconnected to Bravo and Charlie' {
+  $p = (Api 47900 '/api/local/state').peers
+  ($p | Where-Object { $_.name -eq 'Bravo' -and $_.paired -and $_.online }) -and ($p | Where-Object { $_.name -eq 'Charlie' -and $_.paired -and $_.online })
+}
+
 Api 47900 '/api/local/quit' @{} | Out-Null
 Api 47910 '/api/local/quit' @{} | Out-Null
 Api 47920 '/api/local/quit' @{} | Out-Null
+WaitFor 'Quit stops Beam for good (no restart)' { -not (Get-Process beam -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $Exe }) } 15
 Write-Host 'ALL TESTS PASSED'

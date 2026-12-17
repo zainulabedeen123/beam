@@ -297,6 +297,12 @@ func (a *Agent) prober() {
 			}
 			if p.Addr != "" && time.Since(p.LastSeen) > 5*time.Second {
 				targets = append(targets, target{p.Addr, p.Port})
+				// Not answering at its last address: try the others it used recently.
+				for _, k := range p.Known {
+					if k != p.Addr && p.Port > 0 {
+						targets = append(targets, target{k, p.Port})
+					}
+				}
 			}
 		}
 		if len(a.cfg.Peers) == 0 {

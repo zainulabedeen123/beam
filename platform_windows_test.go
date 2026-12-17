@@ -25,6 +25,34 @@ func TestRunPSRealFailureIsReported(t *testing.T) {
 	t.Logf("error text: %v", err)
 }
 
+// TestClipboardRoundTrip sets the real clipboard and puts the previous text back afterwards.
+func TestClipboardRoundTrip(t *testing.T) {
+	old, err := getClipboard()
+	if err != nil {
+		t.Skipf("clipboard not available: %v", err)
+	}
+	defer setClipboard(old)
+	want := "Beam test: café ✓ 日本\r\nsecond line"
+	if err := setClipboard(want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := getClipboard()
+	if err != nil || got != want {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestIsLink(t *testing.T) {
+	for s, want := range map[string]bool{
+		"https://example.com/a?b=c": true, "www.example.com": true, " http://x.y ": true,
+		"see https://example.com": false, "hello": false, "ftp://x": false,
+	} {
+		if isLink(s) != want {
+			t.Errorf("isLink(%q) = %v", s, !want)
+		}
+	}
+}
+
 func TestRunPSOutput(t *testing.T) {
 	out, err := runPSOut(`Write-Output "BEAMFW 1 0 1"`)
 	if err != nil || !strings.Contains(out, "BEAMFW 1 0 1") {

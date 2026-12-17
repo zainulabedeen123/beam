@@ -1,4 +1,4 @@
-﻿package main
+package main
 
 import (
 	"bytes"
@@ -6,15 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 )
 
-const version = "1.1.1"
+const version = "1.2.0"
 const defaultPort = 47800
 
 func envInt(name string, def int) int {
@@ -51,7 +54,11 @@ func main() {
 	case "":
 		err = cmdDefault()
 	case "run":
-		err = runAgent(false)
+		if supervised() {
+			err = superviseAgent()
+		} else {
+			err = runAgent(false)
+		}
 	case "open", "ui":
 		if err = ensureRunning(); err == nil {
 			openUI()
@@ -66,6 +73,8 @@ func main() {
 		err = firewallSetup()
 	case "send":
 		err = cmdSend(args[1:])
+	case "text":
+		err = cmdText(args[1:])
 	case "install":
 		err = cmdInstall(args[1:])
 	case "uninstall":
@@ -86,8 +95,54 @@ func main() {
 		}
 	}
 	if err != nil {
-		showError(err.Error())
+		if os.Getenv("BEAM_CHILD") != "" {
+			// The supervisor restarts us; a message box would just pile up.
+			setupLogging()
+			log.Printf("agent stopped with an error: %v", err)
+		} else {
+			showError(err.Error())
+		}
 		os.Exit(1)
+	}
+}
+
+// supervised: on Windows the autostart entry runs a small supervisor that keeps the
+// agent running (macOS's launchd already does this). BEAM_NO_SUPERVISOR turns it off.
+func supervised() bool {
+	return runtime.GOOS == "windows" && os.Getenv("BEAM_CHILD") == "" && os.Getenv("BEAM_NO_SUPERVISOR") == ""
+}
+
+// superviseAgent runs the agent as a child process and starts it again if it stops
+// unexpectedly. It ends when the agent quits normally (Quit Beam, an update).
+func superviseAgent() error {
+	if agentRunning() {
+		return nil
+	}
+	setupLogging()
+	backoff := time.Second
+	for {
+		c := exec.Command(selfPath(), "run")
+		c.Env = append(os.Environ(), "BEAM_CHILD=1")
+		hide(c)
+		started := time.Now()
+		if err := c.Start(); err != nil {
+			return fmt.Errorf("could not start Beam: %v", err)
+		}
+		err := c.Wait()
+		if err == nil {
+			return nil // quit on purpose
+		}
+		if agentRunning() {
+			return nil // another copy took over
+		}
+		if time.Since(started) > time.Minute {
+			backoff = time.Second
+		}
+		log.Printf("agent stopped unexpectedly (%v); restarting in %v", err, backoff)
+		time.Sleep(backoff)
+		if backoff < 30*time.Second {
+			backoff *= 2
+		}
 	}
 }
 
@@ -99,6 +154,8 @@ func usage() {
   beam send [--to DEVICE] FILE...
                              send files/folders (DEVICE = name or id; leave out
                              to use the only other device that is online)
+  beam text [--to DEVICE] TEXT
+                             send text or a link (lands on the other clipboard)
   beam status                show this device and the devices it can see
   beam open                  open the Beam window
   beam run                   run in the foreground (what autostart runs)
@@ -177,6 +234,37 @@ func cmdSend(args []string) error {
 		return errors.New("nothing to send: give one or more files or folders")
 	}
 	return sendFiles(peer, paths)
+}
+
+// cmdText: beam text [--to DEVICE] TEXT...   (no TEXT: read it from standard input)
+func cmdText(args []string) error {
+	peer := ""
+	var words []string
+	for i := 0; i < len(args); i++ {
+		if (args[i] == "--to" || args[i] == "-t") && i+1 < len(args) {
+			peer = args[i+1]
+			i++
+			continue
+		}
+		words = append(words, args[i])
+	}
+	text := strings.Join(words, " ")
+	if len(words) == 0 {
+		b, err := io.ReadAll(io.LimitReader(os.Stdin, maxText+1))
+		if err != nil {
+			return err
+		}
+		text = strings.TrimRight(string(b), "\r\n")
+	}
+	if err := ensureRunning(); err != nil {
+		return err
+	}
+	var out TextMsg
+	if err := localCall("POST", "/api/local/text", map[string]any{"peer": peer, "text": text}, &out); err != nil {
+		return err
+	}
+	fmt.Println("sent to", out.PeerName)
+	return nil
 }
 
 func sendFiles(peer string, paths []string) error {
