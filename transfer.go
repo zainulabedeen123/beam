@@ -73,6 +73,7 @@ type TView struct {
 	Path     string  `json:"path,omitempty"`
 	Elapsed  float64 `json:"elapsed"`
 	Started  int64   `json:"started"`
+	Ended    int64   `json:"ended,omitempty"`
 }
 
 func isFinal(s string) bool { return s == "done" || s == "failed" || s == "canceled" }
@@ -106,9 +107,13 @@ func (t *Transfer) view() TView {
 	if !t.finished.IsZero() {
 		end = t.finished
 	}
-	return TView{ID: t.ID, Dir: t.Dir, PeerName: t.peer.Name, Title: t.Title, Files: t.Files, Total: t.Total,
+	v := TView{ID: t.ID, Dir: t.Dir, PeerName: t.peer.Name, Title: t.Title, Files: t.Files, Total: t.Total,
 		Done: t.done.Load(), Status: t.status, Err: t.err, Path: t.Path,
 		Elapsed: end.Sub(t.started).Seconds(), Started: t.started.Unix()}
+	if !t.finished.IsZero() {
+		v.Ended = t.finished.Unix()
+	}
+	return v
 }
 
 func (a *Agent) addTransfer(t *Transfer) {

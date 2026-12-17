@@ -35,6 +35,8 @@ func (a *Agent) routes() http.Handler {
 	m.HandleFunc("POST /api/local/relay/finish/{id}", a.local(a.hRelayFinish))
 	m.HandleFunc("POST /api/local/cancel/{id}", a.local(a.hCancel))
 	m.HandleFunc("POST /api/local/clear", a.local(a.hClear))
+	m.HandleFunc("GET /api/local/history", a.local(a.hHistory))
+	m.HandleFunc("POST /api/local/history/clear", a.local(a.hHistoryClear))
 	m.HandleFunc("POST /api/local/settings", a.local(a.hSettings))
 	m.HandleFunc("POST /api/local/join", a.local(a.hJoin))
 	m.HandleFunc("POST /api/local/add", a.local(a.hAdd))
@@ -243,11 +245,12 @@ func (a *Agent) hState(w http.ResponseWriter, r *http.Request) {
 		}
 		return strings.ToLower(peers[i].Name) < strings.ToLower(peers[j].Name)
 	})
-	views := make([]TView, len(ts))
+	live := make([]TView, len(ts))
 	for i, t := range ts {
-		views[i] = t.view()
+		live[i] = t.view()
 	}
-	writeJSON(w, map[string]any{"me": me, "peers": peers, "transfers": views, "texts": a.textViews(),
+	views, histCount := a.mainTransfers(live)
+	writeJSON(w, map[string]any{"me": me, "peers": peers, "transfers": views, "history_count": histCount, "texts": a.textViews(),
 		"tailscale": tsState, "firewall": fw, "pair_in": pin, "pair_out": pout, "update": a.updateState(),
 		"links": map[string]string{"releases": releasesURL, "mac_cmd": macInstallCmd}})
 }
@@ -270,16 +273,13 @@ func (a *Agent) hSend(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"id": t.ID})
 }
 
+// hClear empties the main window's list of finished transfers. They stay in History.
 func (a *Agent) hClear(w http.ResponseWriter, r *http.Request) {
-	a.mu.Lock()
-	keep := a.transfers[:0]
-	for _, t := range a.transfers {
-		if !t.final() {
-			keep = append(keep, t)
-		}
-	}
-	a.transfers = keep
-	a.mu.Unlock()
+	a.logFinished()
+	a.dropFinished()
+	a.hist.mu.Lock()
+	a.hist.clearedAt = time.Now().Unix()
+	a.hist.mu.Unlock()
 	w.WriteHeader(204)
 }
 
@@ -430,13 +430,18 @@ func (a *Agent) hReveal(w http.ResponseWriter, r *http.Request) {
 		ID string `json:"id"`
 	}
 	readJSON(r, &req)
-	t := a.findTransfer(req.ID)
-	if t == nil || t.Dir != "in" || t.Path == "" {
+	var dir, path string
+	if t := a.findTransfer(req.ID); t != nil {
+		dir, path = t.Dir, t.Path
+	} else if v, ok := a.findHistory(req.ID); ok {
+		dir, path = v.Dir, v.Path
+	}
+	if dir != "in" || path == "" {
 		http.Error(w, "nothing to show", 404)
 		return
 	}
-	if exists(t.Path) {
-		revealPath(t.Path)
+	if exists(path) {
+		revealPath(path)
 	} else {
 		openFolder(a.downloadDir())
 	}

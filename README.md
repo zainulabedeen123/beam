@@ -46,8 +46,10 @@ faster local connection.
 
 | Where you are | How to send |
 |---|---|
-| Beam window (any computer) | Drag files or folders onto a computer, or click **Send files / Send folder** |
-| Beam window, only one other computer online | Drop files **anywhere** in the window |
+| Beam window (any computer) | Drop files or folders **anywhere** in the window, pick the computer, and sending starts at once (with only one other computer, there is nothing to pick) |
+| Beam window, straight to one computer | Drop onto that computer's card, or click **Send files / Send folder** on it |
+
+Whole folders keep their structure, including empty subfolders. The window lists what is running and the last 3 finished transfers; **History** keeps everything (up to 1,000 transfers, searchable, kept across restarts and updates).
 | Windows Explorer | Right-click → **Send to → Beam - MacBook** (Windows 11: *Show more options* → Send to) |
 | Terminal / PowerShell | `beam send --to MacBook file1 folder2` |
 

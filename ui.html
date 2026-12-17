@@ -126,6 +126,31 @@ body.dragging .overlay{display:flex}
 .banner{background:var(--bad);color:#fff;padding:10px 14px;border-radius:10px;margin-bottom:16px;display:none}
 .offline .banner{display:block}
 a{color:var(--accent);cursor:pointer}
+.dz{margin-top:14px;border:2px dashed var(--line);border-radius:16px;padding:18px 20px;display:flex;align-items:center;gap:16px;color:var(--muted);transition:border-color .15s,background .15s}
+.dz{flex-wrap:wrap}
+.dz .t{flex:1;min-width:200px}
+.dz b{color:var(--text);font-size:15px;display:block;margin-bottom:2px}
+.dz .dzi{width:42px;height:42px;border-radius:12px;background:var(--card2);display:grid;place-items:center;color:var(--accent);flex:none}
+.dz .btns3{display:flex;gap:8px;flex-wrap:wrap}
+body.dragging .dz{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.pick{display:flex;flex-direction:column;gap:8px;margin:6px 0 16px;text-align:left}
+.pick button{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;text-align:left;width:100%;white-space:normal}
+.pick button .ico{width:38px;height:38px;border-radius:10px}
+.pick button:not(:disabled) .ico{color:var(--accent)}
+.pick .nm{font-weight:600;font-size:14.5px}
+.pick .st{font-size:12.5px;color:var(--muted)}
+.pick button .go{margin-left:auto;color:var(--accent);font-weight:600;font-size:13px}
+.pick button:disabled .go{display:none}
+#stSum{word-break:break-word}
+.hv{position:fixed;inset:0;background:var(--bg);z-index:7;overflow-y:auto}
+.hv .wrap{padding-top:22px}
+.hv header h1{font-size:18px;margin:0;font-weight:700}
+.hv .filter{margin:6px 0 4px}
+.day{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:600;margin:22px 2px 8px}
+.tr.compact{padding:11px 14px}
+.tr.compact .bar{display:none}
+.tr.compact .info{margin-top:3px}
+body.hist-open{overflow:hidden}
 </style>
 </head>
 <body>
@@ -144,6 +169,11 @@ a{color:var(--accent);cursor:pointer}
 
   <h2>Your computers</h2>
   <div class="grid" id="devices"></div>
+  <div class="dz" id="dropZone" hidden>
+    <div class="dzi"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M7.5 8.5 12 4l4.5 4.5"/><path d="M4 14v4.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V14"/></svg></div>
+    <div class="t"><b>Drop files or folders anywhere in this window</b><span id="dzHint">Then pick the computer. Sending starts at once.</span></div>
+    <div class="btns3"><button id="btnPickFiles">Choose files</button><button id="btnPickFolder">Choose folder</button></div>
+  </div>
   <div class="nearby" id="nearby"></div>
   <div class="stack" id="empty" hidden>
     <div class="card"><div class="looking"><div class="spin"></div><div><b style="color:var(--text)">Looking for your other computers…</b><br>Open Beam on them. Each one shows up here by itself; click <b>Pair</b> once and they stay connected.</div></div></div>
@@ -168,9 +198,9 @@ a{color:var(--accent);cursor:pointer}
     </div>
   </div>
 
-  <h2>Transfers <span class="spacer"></span><button class="ghost" id="btnClear">Clear finished</button></h2>
+  <h2>Recent <span class="spacer"></span><button class="ghost" id="btnClear" hidden>Clear</button><button id="btnHistory">History</button></h2>
   <div class="list" id="transfers"></div>
-  <div class="empty" id="noTransfers">Drag files or folders onto a computer above. When only one other computer is online you can drop them anywhere in this window.</div>
+  <div class="empty" id="noTransfers">Nothing here yet. What you send and receive shows up here; older transfers move to History.</div>
 
   <section id="settings" hidden>
     <h2>Settings</h2>
@@ -202,6 +232,23 @@ a{color:var(--accent);cursor:pointer}
   <p id="poText"></p>
   <div class="sas" id="poSas"></div>
   <div class="btns"><button id="poBtn">Cancel</button></div>
+</div></div>
+<div class="modal" id="sendTo" hidden><div class="box">
+  <h3 id="stTitle">Send to which computer?</h3>
+  <p id="stSum"></p>
+  <div class="pick" id="stList"></div>
+  <div class="btns"><button id="stCancel">Cancel</button></div>
+</div></div>
+<div class="hv" id="histView" hidden><div class="wrap">
+  <header>
+    <button id="btnHistBack">← Back</button>
+    <h1>History</h1>
+    <div class="spacer"></div>
+    <button class="ghost" id="btnHistClear">Clear history</button>
+  </header>
+  <div class="filter"><input type="text" id="histFilter" placeholder="Search by name or computer"></div>
+  <div id="histList"></div>
+  <div class="empty" id="histEmpty" style="margin-top:16px" hidden>No transfers yet.</div>
 </div></div>
 <div class="overlay"><div id="overlayText">Drop onto a computer</div></div>
 <div class="toast" id="toast"></div>
@@ -257,9 +304,16 @@ function render() {
     $('#ver').textContent = `Beam ${S.me.version}`;
   }
   $('#code').textContent = S.me.code;
-  const on = onlinePeers();
-  $('#overlayText').textContent = on.length === 1 ? `Drop anywhere to send to ${on[0].name}` : on.length ? 'Drop onto a computer' : 'No other computer is online';
+  const all = paired(), on = onlinePeers();
+  $('#overlayText').textContent = !all.length ? 'Pair one of your other computers first'
+    : directPeer() ? `Drop to send to ${on[0].name}` : 'Drop, then pick the computer';
+  $('#dropZone').hidden = !all.length;
+  $('#dzHint').textContent = directPeer() ? `It goes straight to ${on[0].name}. Sending starts at once.` : 'Then pick the computer. Sending starts at once.';
+  $('#btnHistory').textContent = S.history_count ? `History (${S.history_count})` : 'History';
+  if (!$('#sendTo').hidden) renderSendTo();
 }
+// With only one other computer paired there is nothing to choose.
+function directPeer() { const all = paired(); return all.length === 1 && all[0].online ? all[0] : null; }
 
 function renderUpdate() {
   const u = S.update || {}, latest = u.latest ? `Beam ${u.latest}` : 'The new version';
@@ -415,6 +469,7 @@ document.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => navigato
 function renderTransfers() {
   const box = $('#transfers'), list = S.transfers;
   $('#noTransfers').hidden = list.length > 0;
+  $('#btnClear').hidden = !list.some(t => ['done', 'failed', 'canceled'].includes(t.status));
   const ids = new Set(list.map(t => t.id));
   for (const el of [...box.children]) if (!ids.has(el.dataset.id)) el.remove();
   let prev = null; const now = performance.now() / 1000;
@@ -445,14 +500,64 @@ function renderTransfers() {
       const speed = span >= 1.5 ? Math.max(0, (t.done - d0) / span) : 0;
       if (!speed || (t.elapsed || 0) < 2) info = `${fmtB(t.done)} of ${fmtB(t.total)} · starting…`;
       else info = `${fmtB(t.done)} of ${fmtB(t.total)} · ${fmtB(speed)}/s · ${fmtT((t.total - t.done) / speed)} left`;
-    } else if (t.status === 'done') {
-      info = `${fmtB(t.total)} · ${t.files} file${t.files === 1 ? '' : 's'} · ${fmtT(t.elapsed)} · avg ${fmtB(t.elapsed > 0 ? t.total / t.elapsed : t.total)}/s`;
-    } else {
-      info = t.status === 'canceled' ? 'Canceled' : 'Failed: ' + (t.error || 'unknown error');
-    }
+    } else info = doneInfo(t);
     el.querySelector('.info').textContent = info;
   }
 }
+function doneInfo(t) {
+  if (t.status === 'done') return `${fmtB(t.total)} · ${t.files} file${t.files === 1 ? '' : 's'} · ${fmtT(t.elapsed)} · avg ${fmtB(t.elapsed > 0 ? t.total / t.elapsed : t.total)}/s`;
+  return t.status === 'canceled' ? 'Canceled' : 'Failed: ' + (t.error || 'unknown error');
+}
+
+// ---------- history ----------
+let histItems = [], histTimer = null;
+function openHistory() { $('#histView').hidden = false; document.body.classList.add('hist-open'); $('#histView').scrollTop = 0; loadHistory(); }
+function closeHistory() { $('#histView').hidden = true; document.body.classList.remove('hist-open'); clearTimeout(histTimer); }
+async function loadHistory() {
+  clearTimeout(histTimer);
+  try { histItems = (await api('/api/local/history')).items || []; renderHistory(); }
+  catch (e) { toast(e.message); }
+  if (!$('#histView').hidden) histTimer = setTimeout(loadHistory, 3000);
+}
+function dayLabel(ts) {
+  const d = new Date(ts * 1000), today = new Date(); today.setHours(0, 0, 0, 0);
+  const diff = Math.round((today - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Yesterday';
+  return d.toLocaleDateString([], {weekday: 'long', day: 'numeric', month: 'long', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric'});
+}
+function renderHistory() {
+  const q = $('#histFilter').value.trim().toLowerCase();
+  const list = histItems.filter(t => !q || (t.title + ' ' + (t.peer_name || '')).toLowerCase().includes(q));
+  $('#histEmpty').hidden = list.length > 0;
+  $('#histEmpty').textContent = histItems.length ? 'Nothing matches.' : 'No transfers yet.';
+  $('#btnHistClear').hidden = histItems.length === 0;
+  let html = '', day = '';
+  for (const t of list) {
+    const ts = t.ended || t.started, d = dayLabel(ts);
+    if (d !== day) { day = d; html += `<div class="day">${esc(d)}</div>`; }
+    const when = new Date(ts * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+    const show = t.dir === 'in' && t.status === 'done' ? `<button class="tb show" data-show="${esc(t.id)}">Show</button>` : '';
+    html += `<div class="tr compact ${t.dir} ${t.status}" style="margin-bottom:8px"><div class="top"><div class="arrow">${t.dir === 'out' ? '↑' : '↓'}</div><div class="title">${esc(t.title)} <span>${t.dir === 'out' ? 'to' : 'from'} ${esc(t.peer_name || 'unknown')}</span></div>${show}</div><div class="info">${when} · ${esc(doneInfo(t))}</div></div>`;
+  }
+  const box = $('#histList');
+  if (setHTML(box, html)) box.querySelectorAll('[data-show]').forEach(b => b.onclick = () => api('/api/local/reveal', {id: b.dataset.show}).catch(e => toast(e.message)));
+}
+$('#btnHistory').onclick = openHistory;
+$('#btnHistBack').onclick = closeHistory;
+$('#histFilter').oninput = renderHistory;
+let clearArmed = null;
+$('#btnHistClear').onclick = async () => {
+  const b = $('#btnHistClear');
+  if (!clearArmed) { // ask once more (a dialog box isn't available in every window)
+    b.textContent = 'Click again to clear'; b.style.color = 'var(--bad)';
+    clearArmed = setTimeout(() => { clearArmed = null; b.textContent = 'Clear history'; b.style.color = ''; }, 4000);
+    return;
+  }
+  clearTimeout(clearArmed); clearArmed = null; b.textContent = 'Clear history'; b.style.color = '';
+  try { await api('/api/local/history/clear', {}); histItems = []; renderHistory(); toast('History cleared. Received files stay where they are.'); }
+  catch (e) { toast(e.message); }
+};
 
 // ---------- text & links ----------
 function linkify(s) {
@@ -539,8 +644,57 @@ function pick(peer, folder) {
   const inp = folder ? $('#pickFolder') : $('#pickFiles');
   inp.value = ''; inp.click();
 }
-$('#pickFiles').onchange = e => { const f = [...e.target.files]; if (f.length) send(pickPeer, f.map(x => ({path: x.name, file: x}))); };
-$('#pickFolder').onchange = e => { const f = [...e.target.files]; if (f.length) send(pickPeer, f.map(x => ({path: x.webkitRelativePath || x.name, file: x}))); };
+function picked(items) {
+  if (!items.length) return;
+  if (pickPeer) send(pickPeer, items); else chooseAndSend(Promise.resolve(items));
+}
+$('#pickFiles').onchange = e => picked([...e.target.files].map(x => ({path: x.name, file: x})));
+$('#pickFolder').onchange = e => picked([...e.target.files].map(x => ({path: x.webkitRelativePath || x.name, file: x})));
+$('#btnPickFiles').onclick = () => pick(null, false);
+$('#btnPickFolder').onclick = () => pick(null, true);
+
+// What is about to be sent, in a few words: "Project X · 214 files · 1.2 GB".
+function summary(items) {
+  items = items.filter(it => !JUNK.has(it.path.split('/').pop()));
+  const files = items.filter(i => !i.dir), size = files.reduce((n, i) => n + i.file.size, 0);
+  const tops = [...new Set(items.map(i => i.path.split('/')[0]))];
+  const name = tops.length === 1 ? tops[0] : `${tops.length} items`;
+  return `${name} · ${files.length} file${files.length === 1 ? '' : 's'} · ${fmtB(size)}`;
+}
+
+// chooseAndSend asks which computer (unless there is only one) and starts at
+// once. itemsP is still being read (a big folder) while the user picks.
+let pendingItems = null;
+function chooseAndSend(itemsP) {
+  itemsP.catch(err => toast('Could not read the dropped files: ' + err.message));
+  const all = paired(), one = directPeer();
+  if (!all.length) { toast('Pair one of your other computers first.'); return; }
+  if (one) { itemsP.then(items => send(one.id, items)); return; }
+  pendingItems = itemsP;
+  $('#stSum').textContent = 'Reading…';
+  itemsP.then(items => { if (pendingItems === itemsP) $('#stSum').textContent = summary(items); }, () => closeSendTo());
+  $('#sendTo').hidden = false;
+  renderSendTo();
+}
+function closeSendTo() { pendingItems = null; $('#sendTo').hidden = true; }
+function renderSendTo() {
+  const html = paired().map(p => `<button data-id="${esc(p.id)}" ${p.online ? '' : 'disabled'}><div class="ico">${p.os === 'darwin' ? ICON_MAC : ICON_PC}</div><div><div class="nm">${esc(p.name)}</div><div class="st">${p.online ? 'Online' : 'Offline · seen ' + ago(p.last_seen)}</div></div><span class="go">Send →</span></button>`).join('');
+  const box = $('#stList');
+  if (setHTML(box, html)) box.querySelectorAll('button').forEach(b => b.onclick = () => {
+    const itemsP = pendingItems;
+    closeSendTo();
+    if (itemsP) itemsP.then(items => send(b.dataset.id, items));
+  });
+  if (!onlinePeers().length) $('#stTitle').textContent = 'None of your other computers is online';
+  else $('#stTitle').textContent = 'Send to which computer?';
+}
+$('#stCancel').onclick = closeSendTo;
+$('#sendTo').onclick = e => { if (e.target.id === 'sendTo') closeSendTo(); };
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (!$('#sendTo').hidden) closeSendTo();
+  else if (!$('#histView').hidden) closeHistory();
+});
 
 async function walk(entry, prefix, out) {
   const path = prefix + entry.name;
@@ -561,13 +715,15 @@ async function walk(entry, prefix, out) {
 async function send(peer, items) {
   items = items.filter(it => !JUNK.has(it.path.split('/').pop()));
   const files = items.filter(i => !i.dir);
-  if (!items.length) return;
+  if (!items.length) { toast('Nothing to send.'); return; }
   const tops = [...new Set(items.map(i => i.path.split('/')[0]))];
   const title = tops.length === 1 ? tops[0] : `${tops.length} items`;
   const entries = items.map(i => i.dir ? {path: i.path, size: 0, dir: true} : {path: i.path, size: i.file.size, mtime: Math.floor((i.file.lastModified || 0) / 1000)});
   let id;
   try { ({id} = await api('/api/local/relay/start', {peer, title, entries})); }
   catch (e) { toast('Could not send: ' + e.message); return; }
+  const to = paired().find(p => p.id === peer);
+  toast(`Sending ${title}${to ? ' to ' + to.name : ''}`);
   const queue = items.map((it, idx) => ({it, idx})).filter(x => !x.it.dir);
   let failed = null;
   const worker = async () => {
@@ -606,22 +762,21 @@ window.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDe
 window.addEventListener('drop', e => {
   if (!hasFiles(e)) return;
   e.preventDefault(); depth = 0; document.body.classList.remove('dragging'); setHover(null);
-  const card = e.target.closest && e.target.closest('.dev.online');
-  let peer = card ? card.dataset.id : null;
-  if (!peer) {
-    const on = onlinePeers();
-    if (on.length !== 1) { toast(on.length ? 'Drop onto the computer you want to send to.' : 'None of your other computers is online.'); return; }
-    peer = on[0].id;
-  }
+  // Dropped on a computer's card: straight to it. Anywhere else: pick the computer.
+  const card = !$('#histView').hidden ? null : e.target.closest && e.target.closest('.dev.online');
   // Entries must be grabbed synchronously, before any await.
   const entries = [...e.dataTransfer.items].filter(i => i.kind === 'file').map(i => i.webkitGetAsEntry ? i.webkitGetAsEntry() : null);
   const files = [...e.dataTransfer.files];
-  (async () => {
+  const itemsP = (async () => {
     let items = [];
     if (entries.length && entries.every(Boolean)) { for (const en of entries) await walk(en, '', items); }
     else items = files.map(f => ({path: f.name, file: f}));
-    send(peer, items);
-  })().catch(err => toast('Could not read the dropped files: ' + err.message));
+    return items;
+  })();
+  const slow = setTimeout(() => toast('Reading the folder…'), 600);
+  itemsP.finally(() => clearTimeout(slow)).catch(() => {});
+  if (card) itemsP.then(items => send(card.dataset.id, items), err => toast('Could not read the dropped files: ' + err.message));
+  else chooseAndSend(itemsP);
 });
 
 // ---------- settings ----------

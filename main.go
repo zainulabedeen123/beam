@@ -18,7 +18,7 @@ import (
 )
 
 // version is a var so test builds can pretend to be older or newer (-ldflags -X main.version=...).
-var version = "1.3.0"
+var version = "1.4.0"
 
 const defaultPort = 47800
 

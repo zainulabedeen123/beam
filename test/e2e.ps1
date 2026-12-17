@@ -150,6 +150,21 @@ WaitFor 'Alpha marks Bravo offline' { -not ((Api 47900 '/api/local/state').peers
 Start-Agent 'Bravo' 47910 47911
 WaitFor 'Bravo back online & still paired after restart' { (Api 47900 '/api/local/state').peers | Where-Object { $_.name -eq 'Bravo' -and $_.paired -and $_.online } }
 
+# ---- history: kept across the restart; the main window shows only the latest few ----
+$h = @((Api 47910 '/api/local/history').items)
+foreach ($want in @(@('big.bin','in','done'), @('big (1).bin','in','canceled'), @('drop.txt','out','done'), @('Project X','in','done'))) {
+  if (-not ($h | Where-Object { $_.title -eq $want[0] -and $_.dir -eq $want[1] -and $_.status -eq $want[2] })) { throw "history is missing $($want -join ' ')" }
+}
+$st = Api 47910 '/api/local/state'
+if (@($st.transfers).Count -ne 3) { throw "main window should show 3 recent transfers, shows $(@($st.transfers).Count)" }
+if ($st.history_count -ne $h.Count) { throw "history_count $($st.history_count) <> $($h.Count)" }
+if (@($st.transfers)[0].status -ne 'canceled') { throw 'newest transfer is not first' }
+Write-Host "OK   history kept after restart ($($h.Count) transfers); main window shows the latest 3"
+Api 47910 '/api/local/clear' @{} | Out-Null
+if (@((Api 47910 '/api/local/state').transfers).Count -ne 0) { throw 'Clear left transfers in the main window' }
+if (@((Api 47910 '/api/local/history').items).Count -ne $h.Count) { throw 'Clear removed history' }
+Write-Host 'OK   Clear empties the main list, History keeps everything'
+
 # ---- group change while a member is offline ----
 # Bravo is switched off; Alpha pairs with a new computer Charlie (Alpha joins Charlie's group).
 # When Bravo comes back with the old group key, it must be moved along automatically.

@@ -79,6 +79,7 @@ type Agent struct {
 
 	up         updater
 	restartExe string // set when an update was installed: start this after stopping
+	hist       history
 }
 
 // FWState reports whether the OS firewall lets other computers reach Beam (Windows).
@@ -102,6 +103,7 @@ func newAgent(cfg *Config) *Agent {
 	}
 	a.up.kick = make(chan bool, 1)
 	a.up.st.Status = "idle"
+	a.loadHistory()
 	for _, r := range cfg.Peers {
 		a.peers[r.ID] = &Peer{ID: r.ID, Name: r.Name, OS: r.OS, Addr: r.Addr, Port: r.Port, Paired: true,
 			Known: append([]string(nil), r.Known...)}
@@ -148,6 +150,7 @@ func runAgent(openWindow bool) error {
 	go a.janitor()
 	go a.tailscaleLoop()
 	go a.updateLoop()
+	go a.historyLoop()
 	a.refreshIntegration()
 	platformStart(a)
 	if openWindow {
@@ -162,6 +165,7 @@ func runAgent(openWindow bool) error {
 		return err
 	}
 	log.Printf("beam stopped")
+	a.logFinished()
 	if a.restartExe != "" {
 		restartAfterUpdate(a.restartExe)
 	}
