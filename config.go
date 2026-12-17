@@ -24,7 +24,8 @@ type PeerRec struct {
 type Config struct {
 	ID          string    `json:"id"`
 	Name        string    `json:"name"`
-	Key         string    `json:"key"` // shared group secret (the pairing code)
+	Key         string    `json:"key"`                 // shared group secret (the pairing code)
+	PrevKeys    []string  `json:"prev_keys,omitempty"` // keys this computer's group used before (to move stragglers along)
 	DownloadDir string    `json:"download_dir"`
 	Peers       []PeerRec `json:"peers"`
 	Seeds       []string  `json:"seeds,omitempty"` // host:port addresses to probe (from an invite)

@@ -43,6 +43,22 @@ func (a *Agent) routes() http.Handler {
 	m.HandleFunc("POST /api/local/reveal", a.local(a.hReveal))
 	m.HandleFunc("POST /api/local/open-downloads", a.local(a.hOpenDownloads))
 	m.HandleFunc("POST /api/local/quit", a.local(a.hQuit))
+	m.HandleFunc("POST /api/local/pair/start", a.local(a.hPairStart))
+	m.HandleFunc("POST /api/local/pair/cancel", a.local(a.hPairCancel))
+	m.HandleFunc("POST /api/local/pair/respond", a.local(a.hPairRespond))
+	m.HandleFunc("POST /api/local/tailscale/install", a.local(func(w http.ResponseWriter, r *http.Request) {
+		go a.tsInstall()
+		w.WriteHeader(204)
+	}))
+	m.HandleFunc("POST /api/local/tailscale/login", a.local(func(w http.ResponseWriter, r *http.Request) {
+		go a.tsLogin()
+		w.WriteHeader(204)
+	}))
+	m.HandleFunc("POST /api/local/firewall/fix", a.local(func(w http.ResponseWriter, r *http.Request) {
+		go a.fixFirewall()
+		w.WriteHeader(204)
+	}))
+	m.HandleFunc("POST /api/local/open-url", a.local(a.hOpenURL))
 
 	// peer API: other devices in the group
 	m.HandleFunc("GET /api/peer/hello", a.hHello)
@@ -50,6 +66,11 @@ func (a *Agent) routes() http.Handler {
 	m.HandleFunc("PUT /api/peer/file/{tid}/{idx}", a.peerAuth(a.hFile))
 	m.HandleFunc("POST /api/peer/finish/{tid}", a.peerAuth(a.hFinish))
 	m.HandleFunc("POST /api/peer/abort/{tid}", a.peerAuth(a.hAbort))
+	m.HandleFunc("POST /api/peer/rekey", a.peerAuth(a.hPeerRekey))
+	// pairing: open to any Beam on the network; nothing happens until you accept
+	m.HandleFunc("POST /api/peer/pair/request", a.hPeerPairRequest)
+	m.HandleFunc("GET /api/peer/pair/status/{rid}", a.hPeerPairStatus)
+	m.HandleFunc("POST /api/peer/pair/cancel/{rid}", a.hPeerPairCancel)
 
 	// bootstrap: lets a new computer download Beam from this one
 	m.HandleFunc("GET /get/{name}", a.hGet)
@@ -103,8 +124,11 @@ func (a *Agent) local(h http.HandlerFunc) http.HandlerFunc {
 
 func (a *Agent) peerAuth(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		in, _, ok := a.verifyReq(r)
+		in, present, ok := a.verifyReq(r)
 		if !ok {
+			if present {
+				a.maybeRekey("req|"+r.Method+"|"+r.URL.Path, in, remoteIP(r), in.Port)
+			}
 			http.Error(w, "this device is not paired with you", 403)
 			return
 		}
@@ -126,9 +150,31 @@ func (a *Agent) hIndex(w http.ResponseWriter, r *http.Request) {
 func (a *Agent) hHello(w http.ResponseWriter, r *http.Request) {
 	if in, present, ok := a.verifyReq(r); present {
 		a.observe(in, remoteIP(r), ok)
+		if !ok {
+			a.maybeRekey("req|"+r.Method+"|"+r.URL.Path, in, remoteIP(r), in.Port)
+		}
 	}
 	writeJSON(w, a.makeIdent("hello"))
 }
+
+// hOpenURL opens a link in the default browser (the window can't do that itself).
+func (a *Agent) hOpenURL(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		URL string `json:"url"`
+	}
+	readJSON(r, &req)
+	if !strings.HasPrefix(req.URL, "https://") {
+		http.Error(w, "only https links", 400)
+		return
+	}
+	openURL(req.URL)
+	w.WriteHeader(204)
+}
+
+const (
+	releasesURL   = "https://github.com/zainulabedeen123/beam/releases/latest"
+	macInstallCmd = "curl -fsSL https://github.com/zainulabedeen123/beam/releases/latest/download/install-mac.sh | sh"
+)
 
 type PeerView struct {
 	ID       string `json:"id"`
@@ -156,8 +202,15 @@ func (a *Agent) hState(w http.ResponseWriter, r *http.Request) {
 		peers = append(peers, v)
 	}
 	ts := append([]*Transfer(nil), a.transfers...)
+	tsState := a.ts
+	var fw *FWState
+	if a.fw != nil {
+		f := *a.fw
+		fw = &f
+	}
 	a.mu.Unlock()
 	me["ips"] = localIPs()
+	pin, pout := a.pairViews()
 	sort.Slice(peers, func(i, j int) bool {
 		if peers[i].Paired != peers[j].Paired {
 			return peers[i].Paired
@@ -168,7 +221,9 @@ func (a *Agent) hState(w http.ResponseWriter, r *http.Request) {
 	for i, t := range ts {
 		views[i] = t.view()
 	}
-	writeJSON(w, map[string]any{"me": me, "peers": peers, "transfers": views})
+	writeJSON(w, map[string]any{"me": me, "peers": peers, "transfers": views,
+		"tailscale": tsState, "firewall": fw, "pair_in": pin, "pair_out": pout,
+		"links": map[string]string{"releases": releasesURL, "mac_cmd": macInstallCmd}})
 }
 
 func (a *Agent) hSend(w http.ResponseWriter, r *http.Request) {
@@ -253,21 +308,12 @@ func (a *Agent) hJoin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "that code doesn't look right: it has 16 letters and digits, like ABCD-EFGH-IJKL-MNOP", 400)
 		return
 	}
-	a.mu.Lock()
-	if k == a.cfg.Key {
-		a.mu.Unlock()
+	_, _, cur := a.me()
+	if k == cur {
 		http.Error(w, "that's this computer's own code. Enter it on the other computer instead.", 400)
 		return
 	}
-	a.cfg.Key = k
-	for _, p := range a.peers {
-		p.Paired = false
-		p.LastVerified = time.Time{}
-	}
-	a.mu.Unlock()
-	a.saveConfig()
-	a.refreshIntegration()
-	go a.sweep()
+	a.adoptKey(k, "joined with a code")
 	w.WriteHeader(204)
 }
 
@@ -370,7 +416,10 @@ func (a *Agent) hQuit(w http.ResponseWriter, r *http.Request) {
 
 // ---- bootstrap ----
 
-var bootstrapNames = []string{"beam.exe", "beam-mac-arm64", "beam-mac-amd64"}
+var bootstrapNames = []string{"beam.exe", "beam-mac-arm64", "beam-mac-amd64", "Beam-mac.zip", "BeamSetup.exe"}
+
+// bundleZip (Mac) returns a zip of this computer's own Beam.app, so it can hand the full app to another Mac.
+var bundleZip = func() string { return "" }
 
 func bootstrapDirs() []string {
 	self := filepath.Dir(selfPath())
@@ -393,7 +442,13 @@ func (a *Agent) hGet(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	for _, d := range bootstrapDirs() {
+	dirs := bootstrapDirs()
+	if name == "Beam-mac.zip" {
+		if p := bundleZip(); p != "" {
+			dirs = append([]string{filepath.Dir(p)}, dirs...)
+		}
+	}
+	for _, d := range dirs {
 		p := filepath.Join(d, name)
 		f, err := os.Open(p)
 		if err != nil {
@@ -447,19 +502,20 @@ func (a *Agent) hMacScript(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, `#!/bin/sh
 set -e
 H="%s"
-case "$(uname -m)" in arm64) F=beam-mac-arm64 ;; *) F=beam-mac-amd64 ;; esac
 D="$HOME/.beam-setup"
 rm -rf "$D"; mkdir -p "$D"
 echo "Downloading Beam from $H ..."
-curl -fsS "http://$H/get/$F" -o "$D/beam"
-chmod +x "$D/beam"
-cp "$D/beam" "$D/$F"
-for f in beam.exe beam-mac-arm64 beam-mac-amd64; do
-  [ -f "$D/$f" ] || curl -fsS "http://$H/get/$f" -o "$D/$f" 2>/dev/null || true
-done
-"$D/beam" install%s
+if curl -fsS "http://$H/get/Beam-mac.zip" -o "$D/Beam-mac.zip" 2>/dev/null; then
+  ditto -x -k "$D/Beam-mac.zip" "$D"
+  "$D/Beam.app/Contents/MacOS/beam" install%s
+else
+  case "$(uname -m)" in arm64) F=beam-mac-arm64 ;; *) F=beam-mac-amd64 ;; esac
+  curl -fsS "http://$H/get/$F" -o "$D/beam"
+  chmod +x "$D/beam"
+  "$D/beam" install%s
+fi
 rm -rf "$D"
-`, host, extra)
+`, host, extra, extra)
 }
 
 func (a *Agent) hWinScript(w http.ResponseWriter, r *http.Request) {

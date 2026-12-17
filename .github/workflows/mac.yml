@@ -1,0 +1,78 @@
+name: Mac app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['**.go', 'mac/**', 'ui.html', 'go.mod', 'go.sum', '.github/workflows/mac.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      - name: Version
+        run: echo "VERSION=$(sed -n 's/^const version = "\(.*\)"/\1/p' main.go)" >> "$GITHUB_ENV"
+
+      - name: Go agent (universal) and Windows binary
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags '-s -w' -o build/beam-arm64 .
+          GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags '-s -w' -o build/beam-amd64 .
+          lipo -create -output build/beam build/beam-arm64 build/beam-amd64
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags '-s -w -H windowsgui' -o build/beam.exe .
+
+      - name: Menu-bar app (universal)
+        run: |
+          swiftc -O -target arm64-apple-macos11 -o build/BeamApp-arm64 mac/BeamApp.swift
+          swiftc -O -target x86_64-apple-macos11 -o build/BeamApp-x86_64 mac/BeamApp.swift
+          lipo -create -output build/BeamApp build/BeamApp-arm64 build/BeamApp-x86_64
+
+      - name: Icon
+        run: |
+          mkdir -p build/Beam.iconset
+          for s in 16 32 128 256 512; do
+            go run ./tools/mkicon -png $s build/Beam.iconset/icon_${s}x${s}.png
+            go run ./tools/mkicon -png $((s*2)) build/Beam.iconset/icon_${s}x${s}@2x.png
+          done
+          iconutil -c icns -o build/Beam.icns build/Beam.iconset
+
+      - name: Assemble Beam.app
+        run: |
+          A=build/Beam.app/Contents
+          mkdir -p "$A/MacOS" "$A/Resources"
+          cp build/BeamApp build/beam "$A/MacOS/"
+          cp build/Beam.icns build/beam.exe "$A/Resources/"
+          sed "s/__VERSION__/$VERSION/g" mac/Info.plist > "$A/Info.plist"
+          plutil -lint "$A/Info.plist"
+          codesign --force --deep -s - build/Beam.app
+          codesign --verify --deep --strict build/Beam.app
+          (cd build && ditto -c -k --keepParent Beam.app Beam-mac.zip)
+          cp mac/install-mac.sh build/install-mac.sh
+          ls -la build/Beam-mac.zip
+          lipo -info "$A/MacOS/beam" "$A/MacOS/BeamApp"
+
+      - name: Smoke test
+        run: |
+          build/Beam.app/Contents/MacOS/beam version
+          export BEAM_HOME="$RUNNER_TEMP/beamhome" BEAM_NO_INTEGRATION=1 BEAM_NO_TAILSCALE=1 BEAM_NO_SWEEP=1
+          build/Beam.app/Contents/MacOS/beam run &
+          for i in $(seq 1 30); do curl -fs -H 'X-Beam-Local: 1' http://127.0.0.1:47800/api/local/state >/dev/null && break; sleep 0.5; done
+          curl -fs -H 'X-Beam-Local: 1' http://127.0.0.1:47800/api/local/state | head -c 300; echo
+          curl -fs -X POST -H 'X-Beam-Local: 1' http://127.0.0.1:47800/api/local/quit -d '{}' || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Beam-mac
+          path: |
+            build/Beam-mac.zip
+            build/install-mac.sh

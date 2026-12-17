@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-const version = "1.0.1"
+const version = "1.1.0"
 const defaultPort = 47800
 
 func envInt(name string, def int) int {
@@ -54,8 +54,16 @@ func main() {
 		err = runAgent(false)
 	case "open", "ui":
 		if err = ensureRunning(); err == nil {
-			openURL(uiURL())
+			openUI()
 		}
+	case "window":
+		// The native window (Windows). Started by the agent / Start menu; one at a time.
+		if err = ensureRunning(); err == nil {
+			err = runWindow()
+		}
+	case "firewall-setup":
+		// Run with admin rights by the installer or by "Fix" in the window.
+		err = firewallSetup()
 	case "send":
 		err = cmdSend(args[1:])
 	case "install":
@@ -112,7 +120,7 @@ func allExist(paths []string) bool {
 
 func cmdDefault() error {
 	if agentRunning() {
-		openURL(uiURL())
+		openUI()
 		return nil
 	}
 	if installSupported() && !isInstalled() {

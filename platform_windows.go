@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 )
@@ -18,8 +19,20 @@ import (
 const exeName = "beam.exe"
 
 func installSupported() bool { return true }
-func installDir() string    { return filepath.Join(os.Getenv("LOCALAPPDATA"), "Beam") }
-func resourceDir() string   { return installDir() }
+
+// programFilesDir is where the Windows installer (BeamSetup) puts Beam.
+func programFilesDir() string { return filepath.Join(os.Getenv("ProgramFiles"), "Beam") }
+
+// userInstallDir is where "beam install" (invite command, portable exe) puts Beam.
+func userInstallDir() string { return filepath.Join(os.Getenv("LOCALAPPDATA"), "Beam") }
+
+func installDir() string {
+	if exists(filepath.Join(programFilesDir(), exeName)) {
+		return programFilesDir()
+	}
+	return userInstallDir()
+}
+func resourceDir() string { return installDir() }
 
 func hide(c *exec.Cmd) {
 	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000} // CREATE_NO_WINDOW
@@ -36,6 +49,11 @@ func defaultName() string {
 func psq(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 func runPS(script string) error {
+	_, err := runPSOut(script)
+	return err
+}
+
+func runPSOut(script string) (string, error) {
 	u := utf16.Encode([]rune(script))
 	b := make([]byte, len(u)*2)
 	for i, v := range u {
@@ -46,9 +64,9 @@ func runPS(script string) error {
 	hide(c)
 	out, err := c.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+		return string(out), fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
 	}
-	return nil
+	return string(out), nil
 }
 
 func notify(title, msg string) {
@@ -100,32 +118,114 @@ func startDetached(exe string) error {
 
 func platformPreInstall() {}
 
-func firewallOK(exe string) bool {
-	c := exec.Command("netsh", "advfirewall", "firewall", "show", "rule", "name=Beam", "verbose")
-	hide(c)
-	out, _ := c.Output()
-	return strings.Contains(strings.ToLower(string(out)), strings.ToLower(exe))
+// ---- Windows Firewall ----
+//
+// Beam needs one inbound "allow" rule for beam.exe, covering every network type
+// (home Wi-Fi is often marked "Public"), the local network and Tailscale
+// (100.64.0.0/10). If someone ever clicked "Cancel" on Windows' "allow this app"
+// prompt, Windows adds "block" rules that win over any allow rule; those must go.
+
+// firewallCheck reports whether the firewall lets other computers reach beam.exe.
+func firewallCheck(exe string) (bool, string) {
+	out, err := runPSOut(`$exe = ` + psq(exe) + `
+$rules = @(Get-NetFirewallApplicationFilter -Program $exe -ErrorAction SilentlyContinue | Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' })
+$allow = @($rules | Where-Object { $_.Action -eq 'Allow' })
+$block = @($rules | Where-Object { $_.Action -eq 'Block' }).Count
+$ts = 0
+foreach ($r in $allow) { $ra = @(($r | Get-NetFirewallAddressFilter).RemoteAddress) -join ','; if ($ra -match 'Any' -or $ra -match '100\.64\.0\.0') { $ts = 1 } }
+"BEAMFW {0} {1} {2}" -f $allow.Count, $block, $ts`)
+	if err != nil {
+		return true, "" // can't tell; don't nag
+	}
+	var allow, block, ts int
+	if i := strings.Index(out, "BEAMFW "); i >= 0 {
+		fmt.Sscanf(out[i+7:], "%d %d %d", &allow, &block, &ts)
+	} else {
+		return true, ""
+	}
+	switch {
+	case block > 0:
+		return false, "Windows Firewall is blocking Beam, so your other computers can't reach this one."
+	case allow == 0:
+		return false, "Windows Firewall has no rule for Beam yet, so your other computers can't reach this one."
+	case ts == 0:
+		return false, "The firewall rule for Beam doesn't cover Tailscale connections yet."
+	}
+	return true, ""
 }
 
-// ensureFirewall adds an inbound allow rule for Beam (local subnet only). This needs
-// admin rights once, so Windows shows a UAC prompt.
-func ensureFirewall(exe string) bool {
-	if firewallOK(exe) {
-		return true
+// firewallSetup creates the rule and removes blocking ones. Needs admin rights:
+// it runs from the installer, or elevated when you click "Fix" in the window.
+func firewallSetup() error {
+	exe := selfPath()
+	run := func(args ...string) error {
+		c := exec.Command("netsh", args...)
+		hide(c)
+		out, err := c.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("netsh %s: %v %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+		return nil
 	}
-	cmdFile := filepath.Join(os.TempDir(), "beam-firewall.cmd")
-	content := "@echo off\r\n" +
-		"netsh advfirewall firewall delete rule name=\"Beam\" >nul 2>&1\r\n" +
-		"netsh advfirewall firewall add rule name=\"Beam\" dir=in action=allow program=\"" + exe + "\" enable=yes profile=any remoteip=localsubnet >nul\r\n"
-	if err := os.WriteFile(cmdFile, []byte(content), 0644); err != nil {
-		return false
+	run("advfirewall", "firewall", "delete", "rule", "name=Beam")
+	if err := run("advfirewall", "firewall", "add", "rule", "name=Beam", "dir=in", "action=allow",
+		"program="+exe, "enable=yes", "profile=any", "remoteip=localsubnet,100.64.0.0/10",
+		"description=Lets your other computers send files to Beam (local network and Tailscale)"); err != nil {
+		return err
 	}
-	defer os.Remove(cmdFile)
-	err := runPS("try { Start-Process -FilePath " + psq(cmdFile) + " -Verb RunAs -WindowStyle Hidden -Wait; exit 0 } catch { exit 1 }")
+	runPS(`Get-NetFirewallApplicationFilter -Program ` + psq(exe) + ` -ErrorAction SilentlyContinue | Get-NetFirewallRule -ErrorAction SilentlyContinue | Where-Object { $_.Action -eq 'Block' } | Remove-NetFirewallRule -ErrorAction SilentlyContinue`)
+	return nil
+}
+
+// elevateFirewallSetup runs "beam.exe firewall-setup" with admin rights (one UAC prompt).
+func elevateFirewallSetup(exe string) {
+	err := runPS("try { Start-Process -FilePath " + psq(exe) + " -ArgumentList 'firewall-setup' -Verb RunAs -WindowStyle Hidden -Wait; exit 0 } catch { exit 1 }")
 	if err != nil {
 		log.Printf("firewall: %v", err)
 	}
-	return firewallOK(exe)
+}
+
+// ensureFirewall makes sure the rule is in place, asking for admin rights only if needed.
+func ensureFirewall(exe string) bool {
+	if ok, _ := firewallCheck(exe); ok {
+		return true
+	}
+	elevateFirewallSetup(exe)
+	ok, _ := firewallCheck(exe)
+	return ok
+}
+
+func (a *Agent) firewallWatch() {
+	for {
+		ok, problem := firewallCheck(selfPath())
+		a.mu.Lock()
+		fixing := a.fw != nil && a.fw.Fixing
+		a.fw = &FWState{OK: ok, Problem: problem, Fixing: fixing}
+		a.mu.Unlock()
+		if !ok {
+			log.Printf("firewall: %s", problem)
+		}
+		select {
+		case <-time.After(10 * time.Minute):
+		case <-a.quit:
+			return
+		}
+	}
+}
+
+func (a *Agent) fixFirewall() {
+	a.mu.Lock()
+	if a.fw == nil {
+		a.fw = &FWState{}
+	}
+	a.fw.Fixing = true
+	a.mu.Unlock()
+	exe := selfPath()
+	elevateFirewallSetup(exe)
+	ok, problem := firewallCheck(exe)
+	a.mu.Lock()
+	a.fw = &FWState{OK: ok, Problem: problem}
+	a.mu.Unlock()
 }
 
 // iconFor returns the icon location for shortcuts: beam.ico next to the exe
@@ -145,9 +245,16 @@ func platformInstall(quiet bool) (string, error) {
 	}
 	dir := filepath.Dir(exe)
 	script := `Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Beam' -Value ('"' + ` + psq(exe) + ` + '" run')
-$w = New-Object -ComObject WScript.Shell
-$s = $w.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Beam.lnk'))
+`
+	userLnk := `(Join-Path ([Environment]::GetFolderPath('Programs')) 'Beam.lnk')`
+	if samePath(dir, programFilesDir()) {
+		// The installer made the Start menu entry; remove one left by an older per-user install.
+		script += `Remove-Item -Force -ErrorAction SilentlyContinue ` + userLnk
+	} else {
+		script += `$w = New-Object -ComObject WScript.Shell
+$s = $w.CreateShortcut(` + userLnk + `)
 $s.TargetPath = ` + psq(exe) + `; $s.Arguments = 'open'; $s.WorkingDirectory = ` + psq(dir) + `; $s.IconLocation = ` + psq(iconFor(exe)) + `; $s.Description = 'Beam - send files between your computers'; $s.Save()`
+	}
 	if err := runPS(script); err != nil {
 		return "", fmt.Errorf("could not set up autostart: %v", err)
 	}
@@ -159,10 +266,10 @@ $s.TargetPath = ` + psq(exe) + `; $s.Arguments = 'open'; $s.WorkingDirectory = `
 		return "", fmt.Errorf("Beam was installed but did not start; see %s", filepath.Join(homeDir(), "beam.log"))
 	}
 	if !quiet {
-		openURL(uiURL())
+		openUI()
 	}
-	msg := "Beam now runs in the background and starts automatically when you log in.\n\n" +
-		"Send files: right-click > Send to > Beam - <computer>, or drag them into the Beam window (Start menu > Beam)."
+	msg := "Beam now runs in the background (look for its icon next to the clock) and starts automatically when you log in.\n\n" +
+		"Send files: drag them into the Beam window, or right-click > Send to > Beam - <computer>."
 	if !fw {
 		msg += "\n\nThe firewall rule wasn't added. If Windows asks whether Beam may use the network, click Allow."
 	}

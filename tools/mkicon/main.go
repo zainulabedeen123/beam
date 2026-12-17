@@ -8,6 +8,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -79,7 +80,20 @@ func render(size int) *image.NRGBA {
 
 func main() {
 	if len(os.Args) < 2 {
-		log.Fatal("usage: mkicon out.ico [preview.png]")
+		log.Fatal("usage: mkicon out.ico [preview.png] | mkicon -png SIZE out.png")
+	}
+	if os.Args[1] == "-png" && len(os.Args) == 4 { // one PNG of any size (Mac icon set)
+		var s int
+		fmt.Sscan(os.Args[2], &s)
+		f, err := os.Create(os.Args[3])
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, render(s)); err != nil {
+			log.Fatal(err)
+		}
+		return
 	}
 	sizes := []int{16, 20, 24, 32, 40, 48, 64, 128, 256}
 	var pngs [][]byte

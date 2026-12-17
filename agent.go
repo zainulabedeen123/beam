@@ -46,9 +46,24 @@ type Agent struct {
 	xfer  *http.Client // transfers: no overall timeout
 	quick *http.Client // hellos
 
+	pairIn       map[string]*pairIn
+	pairOutgoing *pairOut
+	rekeyAt      map[string]time.Time
+	ts           TSState
+	tsKick       chan struct{}
+	fw           *FWState
+	netKick      chan struct{}
+
 	quit     chan struct{}
 	quitOnce sync.Once
 	sweeping atomic.Bool
+}
+
+// FWState reports whether the OS firewall lets other computers reach Beam (Windows).
+type FWState struct {
+	OK      bool   `json:"ok"`
+	Problem string `json:"problem,omitempty"`
+	Fixing  bool   `json:"fixing,omitempty"`
 }
 
 func newAgent(cfg *Config) *Agent {
@@ -57,6 +72,10 @@ func newAgent(cfg *Config) *Agent {
 		peers:    map[string]*Peer{},
 		incoming: map[string]*Incoming{},
 		invites:  map[string]time.Time{},
+		pairIn:   map[string]*pairIn{},
+		rekeyAt:  map[string]time.Time{},
+		tsKick:   make(chan struct{}, 1),
+		netKick:  make(chan struct{}, 1),
 		quit:     make(chan struct{}),
 	}
 	for _, r := range cfg.Peers {
@@ -80,7 +99,7 @@ func newAgent(cfg *Config) *Agent {
 	return a
 }
 
-func runAgent(openUI bool) error {
+func runAgent(openWindow bool) error {
 	setupLogging()
 	cfg, err := loadConfig()
 	if err != nil {
@@ -89,8 +108,8 @@ func runAgent(openUI bool) error {
 	ln, err := net.Listen("tcp4", net.JoinHostPort(bindAddr, strconv.Itoa(httpPort)))
 	if err != nil {
 		if agentRunning() {
-			if openUI {
-				openURL(uiURL())
+			if openWindow {
+				openUI()
 			}
 			return nil
 		}
@@ -102,9 +121,11 @@ func runAgent(openUI bool) error {
 	go a.discovery()
 	go a.prober()
 	go a.janitor()
+	go a.tailscaleLoop()
 	a.refreshIntegration()
-	if openUI {
-		go func() { time.Sleep(400 * time.Millisecond); openURL(uiURL()) }()
+	platformStart(a)
+	if openWindow {
+		go func() { time.Sleep(400 * time.Millisecond); openUI() }()
 	}
 	go func() {
 		<-a.quit
@@ -183,7 +204,14 @@ func (a *Agent) checkIdent(kind string, in Ident) bool {
 }
 
 func (a *Agent) signReq(req *http.Request, path string) {
-	in := a.makeIdent("req|" + req.Method + "|" + path)
+	_, _, key := a.me()
+	a.signReqWith(req, path, key)
+}
+
+func (a *Agent) signReqWith(req *http.Request, path, key string) {
+	id, name, _ := a.me()
+	in := Ident{App: "beam", ID: id, Name: name, OS: runtime.GOOS, Port: httpPort, TS: time.Now().Unix()}
+	in.Sig = identSig(key, "req|"+req.Method+"|"+path, in)
 	h := req.Header
 	h.Set("X-Beam-Id", in.ID)
 	h.Set("X-Beam-Name", url.QueryEscape(in.Name))
@@ -233,6 +261,17 @@ func (a *Agent) observe(in Ident, addr string, verified bool) {
 	}
 	// Don't let a single unverifiable packet demote a peer we verified moments ago.
 	if !verified && p.Paired && now.Sub(p.LastVerified) < 30*time.Second {
+		a.mu.Unlock()
+		return
+	}
+	// A computer reachable both directly on the LAN and through Tailscale: keep
+	// using the (faster) LAN address while it keeps answering.
+	if p.Addr != "" && p.Addr != addr && isTailscaleIP(addr) && !isTailscaleIP(p.Addr) &&
+		p.Paired == verified && now.Sub(p.LastSeen) < 10*time.Second {
+		p.LastSeen = now
+		if verified {
+			p.LastVerified = now
+		}
 		a.mu.Unlock()
 		return
 	}
@@ -342,6 +381,7 @@ func (a *Agent) janitor() {
 		}
 		dirty := a.dirty
 		a.mu.Unlock()
+		a.expirePairs()
 		for _, inc := range stale {
 			a.cleanupIncoming(inc, "failed", "connection lost")
 		}

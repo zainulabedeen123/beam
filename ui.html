@@ -9,6 +9,7 @@
 :root{--bg:#0d0f14;--card:#151922;--card2:#1c2130;--line:#262c3a;--text:#e9ecf3;--muted:#8d96a8;--accent:#5b6cff;--accent2:#8a5bff;--ok:#2fd18b;--bad:#ff5d6c;--shadow:0 8px 24px rgba(0,0,0,.25)}
 @media (prefers-color-scheme: light){:root{--bg:#f4f5f8;--card:#fff;--card2:#f2f4f8;--line:#e3e6ee;--text:#121521;--muted:#667085;--shadow:0 1px 2px rgba(16,24,40,.05),0 6px 18px rgba(16,24,40,.06)}}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI Variable","Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased}
 body{min-height:100vh}
 .wrap{max-width:940px;margin:0 auto;padding:28px 24px 80px}
@@ -46,8 +47,31 @@ body.dragging .dev.online.hover .drop{opacity:1}
 .empty{border:1px dashed var(--line);border-radius:16px;padding:20px 22px;color:var(--muted)}
 .empty b{color:var(--text)}
 .nearby{margin-top:12px;display:flex;flex-direction:column;gap:8px}
-.nb{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:13px;color:var(--muted)}
+.nb{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:13px;color:var(--muted);display:flex;align-items:center;gap:12px}
 .nb b{color:var(--text)}
+.nb .t{flex:1;min-width:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 20px;box-shadow:var(--shadow)}
+.card h3{margin:0 0 4px;font-size:15px}
+.card p{margin:0;color:var(--muted);font-size:13px}
+.card .row2{display:flex;align-items:center;gap:14px}
+.card .row2 .t{flex:1;min-width:0}
+.stack{display:flex;flex-direction:column;gap:12px}
+.looking{display:flex;align-items:center;gap:12px;color:var(--muted)}
+.spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--accent);animation:sp 1s linear infinite;flex:none}
+@keyframes sp{to{transform:rotate(360deg)}}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted)}
+.pill .dot.on{background:var(--ok)}
+.warn{background:color-mix(in srgb,#f5a524 16%,var(--card));border:1px solid color-mix(in srgb,#f5a524 45%,var(--line));border-radius:12px;padding:12px 14px;display:flex;align-items:center;gap:12px;margin-bottom:16px}
+.warn .t{flex:1}
+.modal{position:fixed;inset:0;background:rgba(5,7,12,.55);display:grid;place-items:center;z-index:8;padding:20px}
+.modal[hidden]{display:none}
+.modal .box{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:24px;max-width:420px;width:100%;box-shadow:0 20px 60px rgba(0,0,0,.4);text-align:center}
+.modal h3{margin:0 0 6px;font-size:17px}
+.modal p{margin:0 0 14px;color:var(--muted)}
+.modal .sas{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:32px;font-weight:700;letter-spacing:.08em;margin:6px 0 16px}
+.modal .btns{display:flex;gap:10px;justify-content:center}
+.modal .btns button{min-width:110px;padding:9px 14px}
+button:disabled{opacity:.55;cursor:default}
 .list{display:flex;flex-direction:column;gap:10px}
 .tr{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:13px 16px}
 .tr .top{display:flex;align-items:center;gap:10px;min-width:0}
@@ -96,13 +120,24 @@ a{color:var(--accent);cursor:pointer}
     <button id="btnSettings">Settings</button>
   </header>
 
+  <div class="warn" id="fw" hidden><div class="t"></div><button class="primary" id="btnFw">Fix it</button></div>
+
   <h2>Your computers</h2>
   <div class="grid" id="devices"></div>
-  <div class="empty" id="empty" hidden>
-    <b>No other computers yet.</b> Run this on your other computer (same network). It installs Beam there and pairs it with this one automatically.
-    <div class="invite"></div>
-  </div>
   <div class="nearby" id="nearby"></div>
+  <div class="stack" id="empty" hidden>
+    <div class="card"><div class="looking"><div class="spin"></div><div><b style="color:var(--text)">Looking for your other computers…</b><br>Open Beam on them. Each one shows up here by itself; click <b>Pair</b> once and they stay connected.</div></div></div>
+  </div>
+
+  <div id="tsWrap"><h2>Connection</h2><div class="card" id="ts"></div></div>
+
+  <div id="getWrap" hidden>
+    <h2>Install Beam on another computer</h2>
+    <div class="card">
+      <div class="cmd" style="margin-top:0"><div class="lbl">Mac: open Terminal and paste</div><div class="code"><span id="macCmd"></span><button data-copy="#macCmd">Copy</button></div></div>
+      <div class="cmd"><div class="lbl">Windows: download and run <b>BeamSetup</b></div><div class="code"><span id="winLink"></span><button id="btnWinDl">Open download page</button></div></div>
+    </div>
+  </div>
 
   <h2>Transfers <span class="spacer"></span><button class="ghost" id="btnClear">Clear finished</button></h2>
   <div class="list" id="transfers"></div>
@@ -113,14 +148,26 @@ a{color:var(--accent);cursor:pointer}
     <div class="panel">
       <div class="field"><label>This computer's name</label><input type="text" id="setName"></div>
       <div class="field"><label>Save received files to</label><input type="text" id="setDir"></div>
-      <div class="field"><label>Add another computer</label><button id="btnInvite">Show install command</button><div class="invite" id="invite2"></div></div>
-      <div class="field"><label>Pairing code of this computer</label><div class="pair" id="code"></div><div class="hint">A computer that enters this code (Settings → Join) becomes part of your group.</div></div>
-      <div class="field"><label>Join another computer's group</label><div class="inline"><input type="text" id="joinCode" placeholder="XXXX-XXXX-XXXX-XXXX"><button id="btnJoin">Join</button></div></div>
+      <div class="field"><label>Install on another computer over this network (no internet needed)</label><button id="btnInvite">Show install command</button><div class="invite" id="invite2"></div></div>
+      <div class="field"><label>Group code (advanced)</label><div class="pair" id="code"></div><div class="hint">Pairing does this for you. A computer that enters this code below joins the same group.</div></div>
+      <div class="field"><label>Join a group by code (advanced)</label><div class="inline"><input type="text" id="joinCode" placeholder="XXXX-XXXX-XXXX-XXXX"><button id="btnJoin">Join</button></div></div>
       <div class="field"><label>Connect by IP address (only if a computer isn't found automatically)</label><div class="inline"><input type="text" id="addIp" placeholder="192.168.1.20"><button id="btnAdd">Connect</button></div></div>
       <div class="hint" id="ver"></div>
     </div>
   </section>
 </div>
+<div class="modal" id="pairIn" hidden><div class="box">
+  <h3 id="piTitle"></h3>
+  <p id="piText"></p>
+  <div class="sas" id="piSas"></div>
+  <div class="btns"><button id="piNo">Decline</button><button class="primary" id="piYes">Accept</button></div>
+</div></div>
+<div class="modal" id="pairOut" hidden><div class="box">
+  <h3 id="poTitle"></h3>
+  <p id="poText"></p>
+  <div class="sas" id="poSas"></div>
+  <div class="btns"><button id="poBtn">Cancel</button></div>
+</div></div>
 <div class="overlay"><div id="overlayText">Drop onto a computer</div></div>
 <div class="toast" id="toast"></div>
 <input type="file" id="pickFiles" multiple hidden>
@@ -162,7 +209,7 @@ function onlinePeers() { return paired().filter(p => p.online); }
 
 function render() {
   $('#me').textContent = `${S.me.name} · ${S.me.ips[0] || 'no network'}`;
-  renderDevices(); renderNearby(); renderTransfers();
+  renderDevices(); renderNearby(); renderTransfers(); renderSetup(); renderPair();
   if (!settingsFilled) {
     settingsFilled = true;
     $('#setName').value = S.me.name; $('#setDir').value = S.me.download_dir;
@@ -175,9 +222,7 @@ function render() {
 
 function renderDevices() {
   const box = $('#devices'), list = paired();
-  const empty = $('#empty');
-  if (!list.length && empty.hidden) { empty.hidden = false; loadInvite(empty.querySelector('.invite')); }
-  if (list.length) empty.hidden = true;
+  $('#empty').hidden = list.length > 0 || S.peers.some(p => !p.paired && p.online);
   const ids = new Set(list.map(p => p.id));
   for (const el of [...box.children]) if (!ids.has(el.dataset.id)) el.remove();
   let prev = null;
@@ -204,9 +249,99 @@ function renderDevices() {
 
 function renderNearby() {
   const un = S.peers.filter(p => !p.paired && p.online);
-  const html = un.map(p => `<div class="nb"><b>${esc(p.name)}</b> (${esc(p.addr)}) is running Beam but isn't paired. On that computer open Beam → Settings → Join, and enter <b>${esc(S.me.code)}</b>.</div>`).join('');
-  if ($('#nearby').innerHTML !== html) $('#nearby').innerHTML = html;
+  const html = un.map(p => `<div class="nb" data-id="${esc(p.id)}"><div class="ico">${p.os === 'darwin' ? ICON_MAC : ICON_PC}</div><div class="t"><b>${esc(p.name)}</b> found ${/^100\./.test(p.addr) ? 'through Tailscale' : 'on your network'}<br>Pair it once and it stays connected.</div><button class="primary">Pair</button></div>`).join('');
+  const box = $('#nearby');
+  if (box.dataset.html !== html) {
+    box.dataset.html = html; box.innerHTML = html;
+    box.querySelectorAll('.nb').forEach(el => el.querySelector('button').onclick = async ev => {
+      ev.target.disabled = true;
+      try { await api('/api/local/pair/start', {id: el.dataset.id}); }
+      catch (e) { toast(e.message); }
+      ev.target.disabled = false;
+    });
+  }
 }
+
+// ---------- Tailscale, firewall, getting Beam ----------
+function setHTML(el, html) { if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; return true; } return false; }
+
+function renderSetup() {
+  const ts = S.tailscale || {}, anyOnline = onlinePeers().length > 0;
+  // The connection card matters while nothing is connected, or once Tailscale is involved.
+  $('#tsWrap').hidden = anyOnline && !ts.installed;
+  let html;
+  if (ts.busy) {
+    html = `<div class="row2"><div class="spin"></div><div class="t"><h3>${ts.busy === 'installing' ? 'Installing Tailscale…' : 'Signing in to Tailscale…'}</h3><p>${ts.busy === 'installing' ? 'Windows may ask for permission. This takes about a minute.' : 'Finish signing in in your browser, then come back here.'}</p></div></div>`;
+  } else if (ts.running) {
+    html = `<div class="row2"><div class="t"><h3>Works on any network</h3><p><span class="pill"><span class="dot on"></span>Tailscale connected · ${esc(ts.ip)} · ${ts.peers} other device${ts.peers === 1 ? '' : 's'} online</span><br>Your computers find each other even on Wi-Fi that keeps devices apart, and away from home.</p></div></div>`;
+  } else if (ts.installed) {
+    html = `<div class="row2"><div class="t"><h3>Sign in to Tailscale</h3><p>Tailscale is installed but not connected. Sign in with the <b>same account</b> on all your computers.</p></div><button class="primary" data-act="login">Sign in</button></div>`;
+  } else {
+    html = `<div class="row2"><div class="t"><h3>Make it work on any Wi-Fi</h3><p>Many Wi-Fi networks (apartments, offices, guest and mesh networks) stop computers from seeing each other. Beam uses <b>Tailscale</b> (free) to connect your computers anyway. Install it and sign in with the same account on each computer.</p></div><button class="primary" data-act="install">Install Tailscale</button></div>`;
+  }
+  const card = $('#ts');
+  if (setHTML(card, html)) {
+    card.querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
+      b.disabled = true;
+      api(`/api/local/tailscale/${b.dataset.act}`, {}).catch(e => { toast(e.message); b.disabled = false; });
+    });
+  }
+  // Firewall (Windows)
+  const fw = S.firewall, fwBox = $('#fw');
+  fwBox.hidden = !fw || fw.ok;
+  if (fw && !fw.ok) {
+    fwBox.querySelector('.t').textContent = fw.problem + (fw.fixing ? ' Click Yes when Windows asks.' : '');
+    $('#btnFw').disabled = !!fw.fixing;
+    $('#btnFw').textContent = fw.fixing ? 'Fixing…' : 'Fix it';
+  }
+  // Install on other computers
+  $('#getWrap').hidden = paired().length > 0 || !S.links;
+  if (S.links) { $('#macCmd').textContent = S.links.mac_cmd; $('#winLink').textContent = S.links.releases; }
+}
+
+// ---------- pairing ----------
+let poShown = '';
+function renderPair() {
+  const pin = (S.pair_in || [])[0];
+  $('#pairIn').hidden = !pin;
+  if (pin && $('#pairIn').dataset.rid !== pin.rid) {
+    $('#pairIn').dataset.rid = pin.rid;
+    $('#piTitle').textContent = `Connect ${pin.name}?`;
+    $('#piText').textContent = `${pin.name} (${pin.addr}) wants to pair with this computer. Check that it shows the same code:`;
+    $('#piSas').textContent = pin.sas;
+    $('#piYes').disabled = $('#piNo').disabled = false;
+  }
+  const po = S.pair_out;
+  const show = po && po.state !== 'canceled' && !(po.state === 'accepted' && poShown === 'done');
+  $('#pairOut').hidden = !show;
+  if (!po) { poShown = ''; return; }
+  if (po.state === 'accepted') {
+    if (poShown !== 'done') { poShown = 'done'; $('#pairOut').hidden = true; toast(`Paired with ${po.peer_name}`); api('/api/local/pair/cancel', {}).catch(() => {}); }
+    return;
+  }
+  poShown = po.state;
+  $('#poSas').textContent = po.sas;
+  $('#poSas').hidden = po.state !== 'waiting';
+  if (po.state === 'waiting') {
+    $('#poTitle').textContent = `Waiting for ${po.peer_name}…`;
+    $('#poText').textContent = `Click Accept on ${po.peer_name}. It shows this code:`;
+    $('#poBtn').textContent = 'Cancel';
+  } else {
+    $('#poTitle').textContent = po.state === 'declined' ? `${po.peer_name} declined` : 'Pairing didn\'t work';
+    $('#poText').textContent = po.state === 'declined' ? 'Nothing changed. You can try again.' : (po.error || 'Try again.');
+    $('#poBtn').textContent = 'OK';
+  }
+}
+$('#piYes').onclick = $('#piNo').onclick = async e => {
+  const rid = $('#pairIn').dataset.rid, accept = e.target.id === 'piYes';
+  $('#piYes').disabled = $('#piNo').disabled = true;
+  try { await api('/api/local/pair/respond', {rid, accept}); if (accept) toast('Paired. It shows up in a moment.'); }
+  catch (x) { toast(x.message); }
+};
+$('#poBtn').onclick = () => api('/api/local/pair/cancel', {}).catch(e => toast(e.message));
+$('#btnFw').onclick = () => api('/api/local/firewall/fix', {}).catch(e => toast(e.message));
+$('#btnWinDl').onclick = () => api('/api/local/open-url', {url: S.links.releases}).catch(e => toast(e.message));
+document.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => navigator.clipboard.writeText($(b.dataset.copy).textContent).then(() => toast('Copied')));
 
 function renderTransfers() {
   const box = $('#transfers'), list = S.transfers;

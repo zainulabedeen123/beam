@@ -14,12 +14,20 @@ import (
 	"time"
 )
 
-// Discovery works in three layers so devices find each other on any home network:
-//  1. UDP broadcast beacons every 2 s on every network interface (instant, zero config).
+// Discovery works in several layers so devices find each other on any network:
+//  1. UDP broadcast and multicast beacons every 2 s on every network interface
+//     (instant, zero config; some routers pass only one of the two).
 //  2. Direct HTTP "hello" probes to the last known address of every paired device
 //     (works when a router filters broadcasts, e.g. some mesh Wi-Fi systems).
-//  3. A slow sweep of the local subnet while a paired device is missing
-//     (finds it again after its IP address changed).
+//  3. A sweep of the local subnet while a paired device is missing, and right
+//     away whenever this computer's network changes (finds a new IP address).
+//  4. Tailscale (tailscale.go): hellos to every online Tailscale peer, for
+//     networks that block devices from reaching each other.
+
+var mcastGroup = net.IPv4(239, 255, 77, 80)
+
+// mcastPort is the multicast port paired with a beacon (discovery) port.
+func mcastPort(disc int) int { return disc + 1 }
 
 func localNets() []*net.IPNet {
 	var out []*net.IPNet
@@ -41,7 +49,7 @@ func localNets() []*net.IPNet {
 				continue
 			}
 			ip4 := n.IP.To4()
-			if ip4 == nil {
+			if ip4 == nil || tsCGNAT.Contains(ip4) { // Tailscale is handled separately
 				continue
 			}
 			ones, bits := n.Mask.Size()
@@ -134,14 +142,27 @@ func (a *Agent) discovery() {
 		}
 	}
 	go a.discRead(conn)
+	var mc *net.UDPConn
+	if os.Getenv("BEAM_BEACON_TO") == "" { // multicast isn't used in single-machine tests
+		if mc, err = net.ListenMulticastUDP("udp4", nil, &net.UDPAddr{IP: mcastGroup, Port: mcastPort(discPort)}); err == nil {
+			go a.discRead(mc)
+		} else {
+			log.Printf("discovery: multicast unavailable (%v)", err)
+			mc = nil
+		}
+	}
 	tk := time.NewTicker(2 * time.Second)
 	defer tk.Stop()
 	for {
 		a.beacon(conn)
 		select {
 		case <-tk.C:
+		case <-a.netKick:
 		case <-a.quit:
 			conn.Close()
+			if mc != nil {
+				mc.Close()
+			}
 			return
 		}
 	}
@@ -153,6 +174,9 @@ func (a *Agent) beacon(conn *net.UDPConn) {
 		for _, port := range beaconPorts() {
 			conn.WriteToUDP(b, &net.UDPAddr{IP: ip, Port: port})
 		}
+	}
+	if os.Getenv("BEAM_BEACON_TO") == "" {
+		conn.WriteToUDP(b, &net.UDPAddr{IP: mcastGroup, Port: mcastPort(discPort)})
 	}
 }
 
@@ -186,7 +210,11 @@ func (a *Agent) discRead(conn *net.UDPConn) {
 			continue
 		}
 		wasOnline := a.isOnline(in.ID)
-		a.observe(in, src.IP.String(), a.checkIdent("beacon", in))
+		ok := a.checkIdent("beacon", in)
+		a.observe(in, src.IP.String(), ok)
+		if !ok {
+			a.maybeRekey("beacon", in, src.IP.String(), in.Port)
+		}
 		if !wasOnline { // answer straight away so both sides see each other instantly
 			b, _ := json.Marshal(a.makeIdent("beacon"))
 			conn.WriteToUDP(b, src)
@@ -216,6 +244,9 @@ func (a *Agent) helloWith(c *http.Client, addr string, port int) (Ident, bool, e
 	}
 	paired := a.checkIdent("hello", in)
 	a.observe(in, addr, paired)
+	if !paired {
+		a.maybeRekey("hello", in, addr, port)
+	}
 	return in, paired, nil
 }
 
@@ -225,6 +256,7 @@ func (a *Agent) prober() {
 	var nextSweep time.Time
 	backoff := 30 * time.Second
 	first := true
+	lastNet := strings.Join(localIPs(), ",")
 	for {
 		if !first {
 			select {
@@ -234,6 +266,21 @@ func (a *Agent) prober() {
 			}
 		}
 		first = false
+		// Network changed (other Wi-Fi, new IP, VPN up/down): look again right away.
+		if cur := strings.Join(localIPs(), ","); cur != lastNet {
+			log.Printf("network changed: %s", cur)
+			lastNet = cur
+			nextSweep, backoff = time.Time{}, 30*time.Second
+			go a.sweep()
+			select {
+			case a.netKick <- struct{}{}:
+			default:
+			}
+			select {
+			case a.tsKick <- struct{}{}:
+			default:
+			}
+		}
 		type target struct {
 			addr string
 			port int

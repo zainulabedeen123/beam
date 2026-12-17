@@ -1,87 +1,92 @@
 # Beam — instant file transfer between your own computers
 
-Beam runs quietly in the background on each of your computers. They find each
-other on your network by themselves and stay connected. There's no "searching
-for devices" and nothing to accept, so you can send files with one action.
+Beam is a small app that runs in the background on each of your computers (a lightning bolt
+next to the clock on Windows, in the menu bar on Mac). Your computers find each other by
+themselves and stay connected, so sending files takes one action.
 
-## Setup (once per computer, about 1 minute in total)
+## Setup (once per computer)
 
-### 1. Main Windows PC
-Download **`BeamSetup-<version>.exe`** from the [latest release](https://github.com/zainulabedeen123/beam/releases/latest)
-and run it. No admin rights are needed to install.
-- Windows SmartScreen may say "Windows protected your PC" because the installer isn't code-signed:
+### Windows (main PC, laptop)
+Download **`BeamSetup-<version>.exe`** from the [latest release](https://github.com/zainulabedeen123/beam/releases/latest) and run it.
+- SmartScreen may say "Windows protected your PC" because the installer isn't code-signed:
   click **More info → Run anyway**.
-- During setup Windows shows one admin (UAC) prompt. Click **Yes**: this adds a firewall rule so your other
-  computers can reach this one. The rule only allows devices on your local network.
-- The Beam window opens in your browser. Beam now starts automatically every time you log in.
+- Click **Yes** on the admin prompt. Setup installs Beam to Program Files and allows it through
+  Windows Firewall (for every network type, including Wi-Fi marked "Public"). It also removes any old
+  "blocked" rule for Beam and replaces Beam 1.0.x, keeping your settings.
+- The Beam window opens. Beam now starts automatically every time you log in.
 
-### 2. MacBook and MSI laptop
-In the Beam window on the PC, the section **"No other computers yet"** shows two commands.
-- **MacBook:** open *Terminal* and paste the `curl … | sh` command.
-- **MSI laptop:** open *PowerShell* and paste the `irm … | iex` command (click Yes on the UAC prompt).
+### Mac
+Open **Terminal** and paste:
+```sh
+curl -fsSL https://github.com/zainulabedeen123/beam/releases/latest/download/install-mac.sh | sh
+```
+Beam appears in the menu bar and starts at login. If macOS asks *"Allow Beam to find devices on your
+local network?"*, click **Allow**. (You can also download `Beam-mac.zip` from the release and open it. In that case
+macOS will block the unsigned app once: open *System Settings → Privacy & Security* and click **Open Anyway**.)
 
-Each command downloads Beam from your PC, installs it, and **pairs it with your PC
-automatically**, so you don't type any codes. The command is valid for 20 minutes. You can
-create a new one any time under *Settings → Add another computer*.
+### Pair them
+Open Beam on each computer. Every computer running Beam shows up under **Your computers**:
+click **Pair**, check that both screens show the same 6-digit code, and click **Accept** on the
+other computer. You only do this once. Paired computers stay connected, and a computer you pair
+later joins the whole group.
 
-On the Mac: if macOS asks *"Allow Beam to find devices on your local network?"*, click **Allow**.
+## When computers can't see each other: Tailscale
+Many Wi-Fi networks (apartment buildings, offices, hotels, guest and some mesh networks) block
+devices from talking to each other ("client isolation"). Then Beam can't find your other computers on
+the network. Beam has [Tailscale](https://tailscale.com) built in for this:
+
+1. In the Beam window, click **Install Tailscale** (Windows installs it for you; on Mac the download page opens).
+2. Click **Sign in** and use the **same account on every computer** (Google, Microsoft, GitHub or Apple).
+
+That's it. Beam finds your computers through Tailscale automatically and uses a direct connection when
+possible, also away from home. When two computers are on the same open network Beam still uses the
+faster local connection.
 
 ## Sending files
 
 | Where you are | How to send |
 |---|---|
-| Windows Explorer | Right-click files/folders → **Send to → Beam - MacBook** (on Windows 11: *Show more options* → Send to) |
-| Beam window (any computer) | Drag files or folders onto a computer card, or click **Send files / Send folder** |
+| Beam window (any computer) | Drag files or folders onto a computer, or click **Send files / Send folder** |
 | Beam window, only one other computer online | Drop files **anywhere** in the window |
+| Windows Explorer | Right-click → **Send to → Beam - MacBook** (Windows 11: *Show more options* → Send to) |
 | Terminal / PowerShell | `beam send --to MacBook file1 folder2` |
 
-Received files land in **Downloads/Beam**, which you can change in Settings. Folder structure is kept.
-A file never overwrites an existing one: a second copy becomes `name (1).ext`. Half-received
-files are stored as `.beampart` and are removed if a transfer fails or is cancelled. You get a
-system notification when something arrives.
-
-Open the Beam window: Start menu → **Beam** (Windows), or `~/Applications/Beam.app` (Mac).
+Received files land in **Downloads/Beam** (you can change this in Settings), with folder structure kept.
+A file never overwrites an existing one: a second copy becomes `name (1).ext`. You get a notification when
+something arrives.
 
 ## Speed
-Beam sends raw file data over plain TCP with no compression or re-encoding, up to 4 files in
-parallel. On one machine it moved 1 GB in under a second (about 1 GB/s), so your network is the
-only limit:
-- Wired gigabit Ethernet: ~110 MB/s (a 10 GB project takes about 1.5 minutes)
-- Wi-Fi 6 / 6E, close to the router: ~60–150 MB/s
-- Older Wi-Fi: 10–40 MB/s
-
-For big projects, plug at least one of the two computers in with a cable.
+Beam sends raw file data over plain TCP, 4 files in parallel. On one machine it moves about 1 GB/s, so
+your network is the limit: wired gigabit ~110 MB/s, good Wi-Fi 6 ~60–150 MB/s, older Wi-Fi 10–40 MB/s.
+Through Tailscale expect somewhat less (it encrypts), and much less if Tailscale has to relay the connection.
 
 ## How it stays connected
-- Every 2 seconds each computer announces itself on every network adapter (UDP broadcast, port 47801).
-- It also checks the last known address of each paired computer directly. This works even if the router filters broadcasts.
-- If a paired computer goes missing, for example after its IP address changed, Beam scans the local network for it.
-- Transfers that stall (laptop lid closed, Wi-Fi dropped) fail cleanly after 60 seconds instead of hanging.
+- Every 2 seconds each computer announces itself on every network adapter (UDP broadcast and multicast).
+- It checks the last known address of each paired computer directly (works when a router filters broadcasts).
+- When a paired computer is missing, and right after this computer's network changes, Beam scans the local network.
+- With Tailscale it also contacts every online device on your Tailscale account.
+- If a computer was switched off while the group changed, it's moved to the new group when it comes back.
 
 ## Security
-All your computers share a secret pairing code (shown in Settings). Every message is signed with
-it (HMAC-SHA256), so other devices on the network can't send you files or see your transfers. The
-Beam window and its controls only work from the computer itself. File data is **not encrypted**
-on the wire (this keeps it at full speed). That's fine on your home network, but don't use it on
-public Wi-Fi.
+Paired computers share a secret group key. Pairing exchanges it with an X25519 key exchange, confirmed
+by the 6-digit code you compare on both screens. Every message is signed with the key (HMAC-SHA256),
+so other devices can't send you files or see your transfers, and the Beam window only works on the
+computer itself. On the local network file data is **not encrypted** (to keep full speed). Through Tailscale
+everything is encrypted by Tailscale.
 
 ## Troubleshooting
-- **A computer shows "Offline"**: make sure it's awake and on the same network. On Windows, check that
-  `beam.exe` is running (Task Manager). If routers or VPNs block discovery, use
-  *Settings → Connect by IP address*.
-- **Found but "not paired"**: on that computer open *Settings → Join* and enter the code from another one.
+- **Yellow firewall banner**: click **Fix it** and then **Yes** on the Windows prompt.
+- **A computer never shows up**: your Wi-Fi probably keeps devices apart. Use Tailscale (see above).
 - **Logs**: `%APPDATA%\Beam\beam.log` (Windows), `~/Library/Application Support/Beam/beam.log` (Mac).
-- **Uninstall**: Windows: *Settings → Apps → Installed apps → Beam → Uninstall* (or
-  `%LOCALAPPDATA%\Beam\beam.exe uninstall`). Mac: `beam uninstall`.
+- **Uninstall**: Windows: *Settings → Apps → Beam → Uninstall*. Mac: `~/Applications/Beam.app/Contents/MacOS/beam uninstall`.
 
 ## Building from source
-Needs Go 1.22+. Run `.\build.ps1` to build `dist\beam.exe`, `dist\beam-mac-arm64` (Apple Silicon)
-and `dist\beam-mac-amd64` (Intel Mac). There are no third-party dependencies.
-If [Inno Setup 6](https://jrsoftware.org/isinfo.php) is installed (`winget install JRSoftware.InnoSetup`),
-it also builds the Windows installer `dist\BeamSetup-<version>.exe` from `installer\beam.iss`.
-The icon is drawn by `go run ./tools/mkicon installer/beam.ico`.
+Needs Go 1.22+. `.\build.ps1` builds `dist\beam.exe` and the plain Mac agents and, with
+[Inno Setup 6](https://jrsoftware.org/isinfo.php), the installer `dist\BeamSetup-<version>.exe`.
+The Mac app (`Beam-mac.zip`: Swift menu-bar app `mac/BeamApp.swift` plus the Go agent, universal) is built
+on GitHub's Mac machines by `.github/workflows/mac.yml`; put it in `dist\` before building the installer.
 
-Tests: `.\test\e2e.ps1 -Exe <full path to dist\beam.exe>` runs two agents on this PC and checks
-pairing, transfers, cancel and reconnect.
+Tests: `.\test\e2e.ps1 -Exe <full path to dist\beam.exe>` runs three agents on this PC and checks
+pairing (decline and accept), transfers, cancel, reconnect and moving an offline computer to a new group.
 
-Ports used: TCP 47800 (transfers + window), UDP 47801 (discovery).
+Ports: TCP 47800 (transfers + window), UDP 47801 (discovery), UDP 47802 (multicast discovery).

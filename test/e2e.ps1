@@ -18,7 +18,7 @@ function Start-Agent($name, $port, $disc) {
   $psi = New-Object System.Diagnostics.ProcessStartInfo $Exe, 'run'
   $psi.UseShellExecute = $false
   foreach ($kv in @{ BEAM_HOME = $home_; BEAM_PORT = "$port"; BEAM_DISC_PORT = "$disc"; BEAM_BIND = '127.0.0.1';
-                     BEAM_BEACON_TO = '47901,47911'; BEAM_NO_SWEEP = '1'; BEAM_NO_INTEGRATION = '1' }.GetEnumerator()) {
+                     BEAM_BEACON_TO = '47901,47911,47921'; BEAM_NO_SWEEP = '1'; BEAM_NO_INTEGRATION = '1'; BEAM_NO_TAILSCALE = '1' }.GetEnumerator()) {
     $psi.EnvironmentVariables[$kv.Key] = $kv.Value
   }
   [System.Diagnostics.Process]::Start($psi) | Out-Null
@@ -38,13 +38,30 @@ Start-Agent 'Alpha' 47900 47901
 Start-Agent 'Bravo' 47910 47911
 WaitFor 'both agents up' { try { (Api 47900 '/api/local/ping') -and (Api 47910 '/api/local/ping') } catch { $false } }
 
-WaitFor 'unpaired device visible via beacons' { (Api 47900 '/api/local/state').peers | Where-Object { $_.name -eq 'Bravo' -and -not $_.paired } }
-$code = (Api 47900 '/api/local/state').me.code
-Api 47910 '/api/local/join' @{ code = $code } | Out-Null
-WaitFor 'paired on both sides after Join' {
+WaitFor 'unpaired device visible via beacons' { (Api 47900 '/api/local/state').peers | Where-Object { $_.name -eq 'Bravo' -and -not $_.paired -and $_.online } }
+
+# ---- one-click pairing: decline first, then accept ----
+function PeerId($port, $name) { ((Api $port '/api/local/state').peers | Where-Object { $_.name -eq $name }).id }
+function PairIn($port) { @((Api $port '/api/local/state').pair_in) | Where-Object { $_ } | Select-Object -First 1 }
+$bravoId = PeerId 47900 'Bravo'
+Api 47900 '/api/local/pair/start' @{ id = $bravoId } | Out-Null
+WaitFor 'Bravo shows the pairing request' { PairIn 47910 }
+Api 47910 '/api/local/pair/respond' @{ rid = (PairIn 47910).rid; accept = $false } | Out-Null
+WaitFor 'Alpha sees "declined"' { (Api 47900 '/api/local/state').pair_out.state -eq 'declined' }
+if ((Api 47900 '/api/local/state').peers | Where-Object { $_.paired }) { throw 'declined pairing paired anyway' }
+Api 47900 '/api/local/pair/cancel' @{} | Out-Null
+
+$out = Api 47900 '/api/local/pair/start' @{ id = $bravoId }
+WaitFor 'Bravo shows the pairing request again' { PairIn 47910 }
+$pin = PairIn 47910
+if ($pin.sas -ne $out.sas -or $pin.sas -notmatch '^\d{3} \d{3}$') { throw "codes differ: $($pin.sas) vs $($out.sas)" }
+Write-Host "OK   both computers show the same code ($($pin.sas))"
+Api 47910 '/api/local/pair/respond' @{ rid = $pin.rid; accept = $true } | Out-Null
+WaitFor 'paired on both sides after Accept' {
   ((Api 47900 '/api/local/state').peers | Where-Object { $_.name -eq 'Bravo' -and $_.paired -and $_.online }) -and
   ((Api 47910 '/api/local/state').peers | Where-Object { $_.name -eq 'Alpha' -and $_.paired -and $_.online })
 }
+if ((Api 47900 '/api/local/state').pair_out.state -ne 'accepted') { throw 'requester state not accepted' }
 
 # ---- folder send (native path, as used by right-click > Send to) ----
 $src = Join-Path $work 'src\Project X'
@@ -115,6 +132,29 @@ WaitFor 'Alpha marks Bravo offline' { -not ((Api 47900 '/api/local/state').peers
 Start-Agent 'Bravo' 47910 47911
 WaitFor 'Bravo back online & still paired after restart' { (Api 47900 '/api/local/state').peers | Where-Object { $_.name -eq 'Bravo' -and $_.paired -and $_.online } }
 
+# ---- group change while a member is offline ----
+# Bravo is switched off; Alpha pairs with a new computer Charlie (Alpha joins Charlie's group).
+# When Bravo comes back with the old group key, it must be moved along automatically.
+Api 47910 '/api/local/quit' @{} | Out-Null
+Start-Sleep 1
+Start-Agent 'Charlie' 47920 47921
+WaitFor 'Charlie up and visible' { try { (Api 47900 '/api/local/state').peers | Where-Object { $_.name -eq 'Charlie' -and $_.online } } catch { $false } }
+Api 47900 '/api/local/pair/start' @{ id = (PeerId 47900 'Charlie') } | Out-Null
+WaitFor 'Charlie shows the request' { PairIn 47920 }
+Api 47920 '/api/local/pair/respond' @{ rid = (PairIn 47920).rid; accept = $true } | Out-Null
+WaitFor 'Alpha and Charlie paired' { (Api 47900 '/api/local/state').peers | Where-Object { $_.name -eq 'Charlie' -and $_.paired -and $_.online } }
+Start-Agent 'Bravo' 47910 47911
+WaitFor 'returning Bravo moved to the new group (paired with Alpha and Charlie)' {
+  ((Api 47910 '/api/local/state').peers | Where-Object { $_.name -eq 'Alpha' -and $_.paired -and $_.online }) -and
+  ((Api 47910 '/api/local/state').peers | Where-Object { $_.name -eq 'Charlie' -and $_.paired -and $_.online }) -and
+  ((Api 47920 '/api/local/state').peers | Where-Object { $_.name -eq 'Bravo' -and $_.paired -and $_.online })
+} 30
+$k = @(47900, 47910, 47920 | ForEach-Object { (Api $_ '/api/local/state').me.code } | Select-Object -Unique)
+if ($k.Count -ne 1) { throw 'computers ended up with different group codes' }
+Api 47920 '/api/local/send' @{ peer = 'Bravo'; paths = @("$src\readme (copy).txt") } | Out-Null
+WaitFor 'Charlie -> Bravo send works' { Test-Path "$bravoDl\readme (copy).txt" }
+
 Api 47900 '/api/local/quit' @{} | Out-Null
 Api 47910 '/api/local/quit' @{} | Out-Null
+Api 47920 '/api/local/quit' @{} | Out-Null
 Write-Host 'ALL TESTS PASSED'

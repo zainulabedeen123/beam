@@ -1,6 +1,8 @@
 # Builds Beam into .\dist:
 #   beam.exe, beam-mac-arm64, beam-mac-amd64   (always)
 #   BeamSetup-<version>.exe                     (when Inno Setup 6 is installed)
+# The Mac app (Beam-mac.zip) is built on a Mac by .github/workflows/mac.yml; put it in
+# dist\ before running this and the installer includes it (so this PC can set up Macs).
 # Usage:  .\build.ps1  [-Go C:\path\to\go.exe]  [-Iscc C:\path\to\ISCC.exe]
 param([string]$Go = 'go', [string]$Iscc = '')
 $ErrorActionPreference = 'Stop'
