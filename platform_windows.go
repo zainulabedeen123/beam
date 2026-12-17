@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -53,7 +54,29 @@ func runPS(script string) error {
 	return err
 }
 
+// psErrRe finds the error text in PowerShell's CLIXML stderr.
+var psErrRe = regexp.MustCompile(`<S S="Error">([^<]*)</S>`)
+
+// psClean turns PowerShell's CLIXML error output into plain text.
+func psClean(out string) string {
+	if !strings.Contains(out, "#< CLIXML") {
+		return strings.TrimSpace(out)
+	}
+	var parts []string
+	for _, m := range psErrRe.FindAllStringSubmatch(out, -1) {
+		s := strings.NewReplacer("_x000D_", "", "_x000A_", " ", "&lt;", "<", "&gt;", ">", "&amp;", "&", "&quot;", `"`, "&apos;", "'").Replace(m[1])
+		if s = strings.TrimSpace(s); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+// runPSOut runs a PowerShell script. A command that fails stops the script with an
+// error, unless it says -ErrorAction SilentlyContinue (an expected, harmless failure
+// such as deleting a file that is already gone); otherwise the script succeeds.
 func runPSOut(script string) (string, error) {
+	script = "$ProgressPreference = 'SilentlyContinue'\n$ErrorActionPreference = 'Stop'\n" + script + "\nexit 0\n"
 	u := utf16.Encode([]rune(script))
 	b := make([]byte, len(u)*2)
 	for i, v := range u {
@@ -64,7 +87,7 @@ func runPSOut(script string) (string, error) {
 	hide(c)
 	out, err := c.CombinedOutput()
 	if err != nil {
-		return string(out), fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+		return string(out), fmt.Errorf("%v: %s", err, psClean(string(out)))
 	}
 	return string(out), nil
 }
